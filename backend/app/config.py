@@ -2,7 +2,7 @@ import os
 import sys
 from pathlib import Path
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CHECKOUT = Path(__file__).resolve().parents[2]
@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="CAREERLIFT_")
 
     database_path: Path = default_database_path()
+
+    google_spreadsheet_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]+$")
 
     @field_validator("database_path")
     @classmethod

@@ -9,6 +9,7 @@ from starlette.staticfiles import StaticFiles
 
 from app.config import CHECKOUT, Settings
 from app.db import database_engine
+from app.google_sheets import SheetsError, sync_google_sheets
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -50,6 +51,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except SQLAlchemyError:
             raise HTTPException(status_code=503, detail="Database unavailable") from None
         return {"status": "ok"}
+
+    @app.post("/api/google-sheets/sync")
+    def sync():
+        try:
+            return sync_google_sheets(engine, settings.google_spreadsheet_id)
+        except SheetsError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from None
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Check local database migrations.") from None
 
     frontend = CHECKOUT / "frontend" / "build"
     if (frontend / "index.html").is_file():

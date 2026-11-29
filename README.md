@@ -1,6 +1,6 @@
 # CareerLift
 
-CareerLift is a local-first personal job board. The current release opens the board shell, checks the local SQLite database, and can import offline job rows from both Google Sheets tabs. Live sync and displaying saved jobs in the board are upcoming.
+CareerLift is a local-first personal job board. CareerLift reads both Job Search tabs through Google Sheets, deduplicates listings, and stores jobs locally in SQLite. The board currently shows a sync summary. Displaying and tracking individual jobs in the board is upcoming.
 
 React, TypeScript, and Material UI power the frontend. FastAPI serves the UI and API from one loopback address. SQLAlchemy connects to SQLite, and Alembic manages database migrations. SQLite lives outside the checkout. The app runs locally without sign-in, Docker, cloud credentials, or AI services.
 
@@ -26,6 +26,22 @@ python -m app
 
 Open `http://127.0.0.1:8000` on the same machine. The board checks database readiness at `/api/health`.
 
+## Connect Job Search
+
+1. In your Google Cloud project, enable the Google Sheets API, configure the OAuth consent screen for your account, and create a **Desktop app** OAuth client. Save the downloaded JSON somewhere outside this checkout.
+2. Take the spreadsheet ID from the Job Search URL. It is the segment between `/spreadsheets/d/` and `/edit`. From `backend`, with the virtual environment active, set the ID and run the connection command:
+
+   ```sh
+   export CAREERLIFT_GOOGLE_SPREADSHEET_ID="YOUR_SPREADSHEET_ID"
+   python -m app.connect_google /path/outside/the/checkout/desktop-client.json
+   ```
+
+   In PowerShell, set the variable with `$env:CAREERLIFT_GOOGLE_SPREADSHEET_ID = "YOUR_SPREADSHEET_ID"` instead.
+
+3. Approve read-only access in the browser. CareerLift uses the OS credential store for the saved authorization. Start or restart `python -m app` from the same shell, open the board, and select **Sync now**.
+
+The app requests the read-only Google Sheets scope and reads only the configured spreadsheet's `Claude daily job search` and `ChatGPT daily job search` tabs. Each click fetches current rows and displays a summary for both tabs. Application status and notes stay local. A Google OAuth app in Testing mode can issue refresh tokens that expire after seven days. If consent expires or is revoked, rerun the connection command.
+
 ## Import job rows locally
 
 Apply the latest Alembic migrations first. From `backend`, pass the exact tab name and a local JSON file containing an array of rows. The first row contains the column names, and the rest contain values in that order.
@@ -34,7 +50,7 @@ Apply the latest Alembic migrations first. From `backend`, pass the exact tab na
 python -m app.import_jobs "Claude daily job search" /path/to/rows.json
 ```
 
-The other supported tab is `ChatGPT daily job search`. The importer reports added and matched rows plus validation errors by spreadsheet row number. A run with row errors saves valid rows and exits with a nonzero status. Re-running an import preserves the job's local status and notes. This command works with offline data while direct Google Sheets authorization and sync are being built.
+The other supported tab is `ChatGPT daily job search`. The importer reports added and matched rows plus validation errors by spreadsheet row number. A run with row errors saves valid rows and exits with a nonzero status. Re-running an import preserves the job's local status and notes. Use this command to test or import offline data without Google authorization.
 
 ## Development
 

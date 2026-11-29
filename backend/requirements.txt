@@ -3,3 +3,5 @@ uvicorn>=0.35,<1
 pydantic-settings>=2.10,<3
 SQLAlchemy>=2.0,<2.1
 alembic>=1.16,<2
+google-auth-oauthlib>=1.2,<2
+keyring>=25,<27

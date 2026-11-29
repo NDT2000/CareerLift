@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import sqlalchemy as sa
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Connection, Engine
 
 TABS = {"Claude daily job search": "Claude", "ChatGPT daily job search": "ChatGPT"}
 COLUMNS = set("""
@@ -121,44 +121,55 @@ def parse_tab(tab: str, values: list[list]) -> tuple[list[tuple[int, Listing]], 
 
 
 def import_tab(engine: Engine, tab: str, values: list[list]) -> dict:
-    listings, errors = parse_tab(tab, values)
-    added = matched = 0
+    return import_tabs(engine, {tab: values})[tab]
+
+
+def import_tabs(engine: Engine, tabs: dict[str, list[list]]) -> dict:
+    parsed = {tab: parse_tab(tab, values) for tab, values in tabs.items()}
     with engine.begin() as connection:
         # Serialize identity lookups and writes across concurrent SQLite imports.
         connection.exec_driver_sql("BEGIN IMMEDIATE")
-        for number, listing in listings:
-            key = sa.and_(
-                sources.c.source == listing.source, sources.c.row_key == listing.row_key
-            )
-            identities = [key]
-            if listing.apply_url:
-                identities.append(sa.and_(
-                    sources.c.company_key == listing.company_key,
-                    sources.c.apply_url == listing.apply_url,
-                ))
-            if listing.requisition_id:
-                identities.append(sa.and_(
-                    sources.c.company_key == listing.company_key,
-                    sources.c.requisition_id == listing.requisition_id,
-                ))
-            ids = set(connection.scalars(sa.select(sources.c.job_id).where(sa.or_(*identities))))
-            if len(ids) > 1:
-                errors.append({"row": number, "error": "Conflicting posting identifiers"})
-                continue
-            if ids:
-                job_id = ids.pop()
-                matched += 1
-            else:
-                job_id = connection.execute(jobs.insert()).inserted_primary_key[0]
-                added += 1
-            updates = {
-                "job_id": job_id, "company_key": listing.company_key,
-                "requisition_id": listing.requisition_id, "apply_url": listing.apply_url,
-                "listing": listing.fields,
-            }
-            result = connection.execute(sources.update().where(key).values(**updates))
-            if not result.rowcount:
-                connection.execute(sources.insert().values(
-                    source=listing.source, row_key=listing.row_key, **updates
-                ))
+        return {
+            tab: store_listings(connection, listings, errors)
+            for tab, (listings, errors) in parsed.items()
+        }
+
+
+def store_listings(connection: Connection, listings: list[tuple[int, Listing]], errors: list[dict]):
+    added = matched = 0
+    for number, listing in listings:
+        key = sa.and_(
+            sources.c.source == listing.source, sources.c.row_key == listing.row_key
+        )
+        identities = [key]
+        if listing.apply_url:
+            identities.append(sa.and_(
+                sources.c.company_key == listing.company_key,
+                sources.c.apply_url == listing.apply_url,
+            ))
+        if listing.requisition_id:
+            identities.append(sa.and_(
+                sources.c.company_key == listing.company_key,
+                sources.c.requisition_id == listing.requisition_id,
+            ))
+        ids = set(connection.scalars(sa.select(sources.c.job_id).where(sa.or_(*identities))))
+        if len(ids) > 1:
+            errors.append({"row": number, "error": "Conflicting posting identifiers"})
+            continue
+        if ids:
+            job_id = ids.pop()
+            matched += 1
+        else:
+            job_id = connection.execute(jobs.insert()).inserted_primary_key[0]
+            added += 1
+        updates = {
+            "job_id": job_id, "company_key": listing.company_key,
+            "requisition_id": listing.requisition_id, "apply_url": listing.apply_url,
+            "listing": listing.fields,
+        }
+        result = connection.execute(sources.update().where(key).values(**updates))
+        if not result.rowcount:
+            connection.execute(sources.insert().values(
+                source=listing.source, row_key=listing.row_key, **updates
+            ))
     return {"added": added, "matched": matched, "errors": sorted(errors, key=lambda e: e["row"])}
