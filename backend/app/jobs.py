@@ -173,3 +173,32 @@ def store_listings(connection: Connection, listings: list[tuple[int, Listing]], 
                 source=listing.source, row_key=listing.row_key, **updates
             ))
     return {"added": added, "matched": matched, "errors": sorted(errors, key=lambda e: e["row"])}
+
+
+def list_jobs(engine: Engine) -> list[dict]:
+    query = (
+        sa.select(jobs.c.id, jobs.c.status, sources.c.source, sources.c.listing)
+        .join(sources, sources.c.job_id == jobs.c.id)
+        .order_by(jobs.c.id.desc(), sources.c.source, sources.c.row_key)
+    )
+    records = {}
+    with engine.connect() as connection:
+        for row in connection.execute(query):
+            if row.id not in records:
+                records[row.id] = {
+                    "id": row.id,
+                    "title": row.listing["role_title"],
+                    "company": row.listing["company"],
+                    "location": ", ".join(
+                        row.listing[key] for key in ("city", "country") if row.listing.get(key)
+                    ),
+                    "status": row.status,
+                    "apply_url": None,
+                    "sources": set(),
+                }
+            job = records[row.id]
+            job["sources"].add(row.source)
+            if not job["apply_url"]:
+                # Imported URLs are validated first. Use the original URL for navigation.
+                job["apply_url"] = row.listing.get("apply_url")
+    return [{**job, "sources": sorted(job["sources"])} for job in records.values()]

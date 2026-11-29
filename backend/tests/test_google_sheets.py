@@ -64,6 +64,11 @@ def test_sync_reads_both_tabs_and_rejects_invalid_headers_before_import(tmp_path
                 f"'{first}'!A:AK", f"'{second}'!A:AK"
             ]
             assert transport.call_args.args[0].scopes == [google_sheets.SCOPE]
+            board = client.get("/api/jobs").json()
+            assert len(board) == 1
+            assert board[0]["title"] == "Engineer"
+            assert board[0]["apply_url"] == url
+            assert board[0]["sources"] == ["ChatGPT", "Claude"]
             with engine.connect() as connection:
                 assert connection.scalar(sa.select(sa.func.count()).select_from(jobs)) == 1
                 assert set(connection.scalars(sa.select(sources.c.source))) == {"Claude", "ChatGPT"}

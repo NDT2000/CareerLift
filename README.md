@@ -1,6 +1,6 @@
 # CareerLift
 
-CareerLift is a local-first personal job board. CareerLift reads both Job Search tabs through Google Sheets, deduplicates listings, and stores jobs locally in SQLite. The board currently shows a sync summary. Displaying and tracking individual jobs in the board is upcoming.
+CareerLift is a local-first career workspace with a separate job board. Home lets you create and view personal workspaces. The Job board at `/jobs` reads both Job Search tabs through Google Sheets and shows deduplicated listings saved in SQLite.
 
 React, TypeScript, and Material UI power the frontend, which builds with Vite. FastAPI serves the UI and API from one loopback address. SQLAlchemy connects to SQLite, and Alembic manages database migrations. SQLite lives outside the checkout. The app runs locally without sign-in, Docker, cloud credentials, or AI services.
 
@@ -38,7 +38,7 @@ Open `http://127.0.0.1:8000` on the same machine. The board checks database read
 
    In PowerShell, set the variable with `$env:CAREERLIFT_GOOGLE_SPREADSHEET_ID = "YOUR_SPREADSHEET_ID"` instead.
 
-3. Approve read-only access in the browser. CareerLift uses the OS credential store for the saved authorization. Start or restart `python -m app` from the same shell, open the board, and select **Sync now**.
+3. Approve read-only access in the browser. CareerLift uses the OS credential store for the saved authorization. Start or restart `python -m app` from the same shell, select **Job board** in the navigation, and click **Sync now**.
 
 The app requests the read-only Google Sheets scope and reads only the configured spreadsheet's `Claude daily job search` and `ChatGPT daily job search` tabs. Each click fetches current rows and displays a summary for both tabs. Application status and notes stay local. A Google OAuth app in Testing mode can issue refresh tokens that expire after seven days. If consent expires or is revoked, rerun the connection command.
 
@@ -54,7 +54,7 @@ The other supported tab is `ChatGPT daily job search`. The importer reports adde
 
 ## Earlier application
 
-The local-first refactor retired the earlier sign-in, resume analysis, and learning tracker screens with their Flask and TiDB backend. Their source is preserved in [the pre-refactor revision](https://github.com/NDT2000/CareerLift/tree/3e029c3).
+The workspace home now runs on FastAPI and SQLite. Resume analysis and the learning tracker still need to be ported from the original implementation. Existing TiDB workspace data requires a separate import. The original source is preserved in [the pre-refactor revision](https://github.com/NDT2000/CareerLift/tree/3e029c3).
 
 ## Development
 
