@@ -5,11 +5,14 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.responses import FileResponse
 from starlette.staticfiles import StaticFiles
 
 from app.config import CHECKOUT, Settings
 from app.db import database_engine
 from app.google_sheets import SheetsError, sync_google_sheets
+from app.jobs import list_jobs
+from app.workspaces import WorkspaceInput, create_workspace, list_workspaces
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -61,8 +64,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except SQLAlchemyError:
             raise HTTPException(status_code=503, detail="Check local database migrations.") from None
 
+    @app.get("/api/workspaces")
+    def workspaces():
+        try:
+            return list_workspaces(engine)
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Check local database migrations.") from None
+
+    @app.post("/api/workspaces", status_code=201)
+    def add_workspace(workspace: WorkspaceInput):
+        try:
+            return create_workspace(engine, workspace)
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Check local database migrations.") from None
+
+    @app.get("/api/jobs")
+    def job_board():
+        try:
+            return list_jobs(engine)
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Check local database migrations.") from None
+
     frontend = CHECKOUT / "frontend" / "build"
     if (frontend / "index.html").is_file():
+        @app.get("/jobs")
+        @app.get("/home")
+        def page():
+            return FileResponse(frontend / "index.html")
+
         app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
 
     return app

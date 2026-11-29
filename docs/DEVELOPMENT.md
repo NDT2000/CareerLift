@@ -1,6 +1,6 @@
 # Local development
 
-Use Python 3.12, Node.js 20 or newer, and npm. Build the React frontend from the checkout:
+Use Python 3.12, Node.js 24.15 or newer on the 24 LTS line, and npm. Build the React frontend from the checkout:
 
 ```sh
 cd frontend
@@ -24,6 +24,6 @@ SQLite defaults to `%LOCALAPPDATA%/CareerLift/careerlift.sqlite3` on Windows, `~
 
 ## Checks
 
-From `backend`, run `python -m pytest` and `python -m ruff check .`. From `frontend`, run `npx tsc --noEmit` and `npm test -- --watchAll=false --runInBand`. Install Gitleaks 8.30 or newer and put it on PATH. From the checkout root with the Python virtual environment active, run `pre-commit install` to set up staged secret and lint checks.
+From `backend`, run `python -m pytest` and `python -m ruff check .`. From `frontend`, run `npm run build` for TypeScript checking and the Vite build, and `npm test` for Vitest. Install Gitleaks 8.30 or newer and put it on PATH. From the checkout root with the Python virtual environment active, run `pre-commit install` to set up staged secret and lint checks.
 
 Run a redacted history scan with `gitleaks git --redact=100 --log-opts="--all --full-history"`. Historical TiDB credentials were previously identified. Revoke them if valid. Use `gitleaks dir --redact=100` to check the current files.

@@ -32,7 +32,7 @@ def test_startup_after_repeatable_migration(settings):
         assert client.get("/api/health").json() == {"status": "ok"}
         with sqlite3.connect(settings.database_path) as connection:
             assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [
-                ("0002",)
+                ("0003",)
             ]
 
 
@@ -64,3 +64,18 @@ def test_sqlite_enforces_foreign_keys(settings):
                 connection.execute(text("INSERT INTO child VALUES (1)"))
     finally:
         engine.dispose()
+
+
+def test_workspace_home_persists_records_locally(settings):
+    command.upgrade(Config(str(CHECKOUT / "backend" / "alembic.ini")), "head")
+    origin = "http://127.0.0.1:8000"
+    with TestClient(create_app(settings), base_url=origin) as client:
+        assert client.get("/api/workspaces").json() == []
+        body = {"name": "  Backend roles  ", "description": "Practice interview skills"}
+        assert client.post("/api/workspaces", json=body).status_code == 403
+        created = client.post("/api/workspaces", json=body, headers={"Origin": origin})
+        assert created.status_code == 201
+        assert created.json()["name"] == "Backend roles"
+
+    with TestClient(create_app(settings), base_url=origin) as client:
+        assert client.get("/api/workspaces").json() == [created.json()]
