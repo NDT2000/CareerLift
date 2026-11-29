@@ -23,7 +23,7 @@ run:
     - name: TIDB_USER
       value: "43npE9JtA4bEUeS.root"
     - name: TIDB_PASSWORD
-      value: "ql0Af5GGshl8yGmb"
+      value: "your_tidb_password"
     - name: TIDB_DATABASE
       value: "test"
     - name: TIDB_SSL_DISABLED
