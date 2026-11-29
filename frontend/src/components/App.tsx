@@ -1,49 +1,52 @@
-import React from 'react';
-import { Routes, Route } from 'react-router-dom';
-import { AuthProvider } from '../contexts/AuthContext';
-import { WorkspaceProvider } from '../contexts/WorkspaceContext';
-import ProtectedRoute from './ProtectedRoute';
-import LoginPage from '../pages/LoginPage';
-import SignUpPage from '../pages/SignUpPage';
-import ExtractPage from '../pages/ExtractPage';
-import AnalysisPage from '../pages/AnalysisPage';
-import TrackerPage from '../pages/TrackerPage';
-import HomePage from '../pages/HomePage';
-import '../styles/App.css';
+import { useEffect, useState } from "react";
+import { Alert, Box, CircularProgress, Container, CssBaseline, Paper, Typography } from "@mui/material";
 
-function App() {
+type BoardState = "loading" | "ready" | "unavailable";
+
+export default function App() {
+  const [state, setState] = useState<BoardState>("loading");
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function checkDatabase() {
+      try {
+        const response = await fetch("/api/health", { signal: controller.signal });
+        if (!response.ok || (await response.json()).status !== "ok") {
+          throw new Error("Database unavailable");
+        }
+        if (!controller.signal.aborted) setState("ready");
+      } catch {
+        if (!controller.signal.aborted) setState("unavailable");
+      }
+    }
+
+    void checkDatabase();
+    return () => controller.abort();
+  }, []);
+
   return (
-    <AuthProvider>
-      <WorkspaceProvider>
-        <main className="container">
-          <Routes>
-            <Route path="/" element={<LoginPage />} />
-            <Route path="/signup" element={<SignUpPage />} />
-            <Route path="/upload" element={
-              <ProtectedRoute>
-                <ExtractPage />
-              </ProtectedRoute>
-            } />
-            <Route path="/analysis" element={
-              <ProtectedRoute>
-                <AnalysisPage />
-              </ProtectedRoute>
-            } />
-            <Route path="/tracker" element={
-              <ProtectedRoute>
-                <TrackerPage />
-              </ProtectedRoute>
-            } />
-            <Route path="/home" element={
-              <ProtectedRoute>
-                <HomePage />
-              </ProtectedRoute>
-            } />
-          </Routes>
-        </main>
-      </WorkspaceProvider>
-    </AuthProvider>
+    <>
+      <CssBaseline />
+      <Box component="header" sx={{ borderBottom: 1, borderColor: "divider", py: 2 }}>
+        <Container maxWidth="md">
+          <Typography variant="h6" component="p" fontWeight={700}>CareerLift</Typography>
+        </Container>
+      </Box>
+      <Container component="main" maxWidth="md" sx={{ py: { xs: 4, md: 7 } }}>
+        <Typography variant="h4" component="h1" sx={{ mb: 3 }}>Job board</Typography>
+        {state === "loading" && <CircularProgress size={24} aria-label="Checking local database" />}
+        {state === "unavailable" && (
+          <Alert severity="error">
+            The local database is unavailable. Check the setup instructions and reload this page.
+          </Alert>
+        )}
+        {state === "ready" && (
+          <Paper variant="outlined" sx={{ py: 7, px: 3, textAlign: "center" }}>
+            <Typography component="h2" variant="h6">No jobs yet</Typography>
+          </Paper>
+        )}
+      </Container>
+    </>
   );
 }
-
-export default App;

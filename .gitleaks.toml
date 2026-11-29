@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "careerlift-legacy-credential"
+description = "CareerLift legacy database password or Groq key"
+regex = '''(?im)^\s*(?:export\s+)?(?:TIDB_PASSWORD|GROQ_API_KEY(?:_NAYAN)?)\s*[:=]\s*["']?([^\s"'#]+)'''
+secretGroup = 1
+
+[[rules.allowlists]]
+regexTarget = "secret"
+regexes = ['''(?i)^(?:your[_-].*|changeme|change[-_]me|example|placeholder)$''']
