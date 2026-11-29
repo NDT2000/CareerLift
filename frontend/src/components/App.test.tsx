@@ -74,3 +74,38 @@ test("opens the workspace home and creates a workspace", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
   expect(await screen.findByRole("heading", { name: "Backend roles" })).toBeInTheDocument();
 });
+
+test("finds jobs by location and filters by source", async () => {
+  window.history.replaceState(null, "", "/jobs");
+  globalThis.fetch = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => [
+      {
+        id: 2, title: "Software Engineer", company: "Example", location: "Toronto",
+        status: "New", apply_url: "https://jobs.example/2", sources: ["Claude"],
+      },
+      {
+        id: 1, title: "Data Engineer", company: "Example Labs", location: "Toronto",
+        status: "Applied", apply_url: null, sources: ["ChatGPT"],
+      },
+    ],
+  });
+  render(<App />);
+  await screen.findByRole("table");
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), {
+    target: { value: "Toronto" },
+  });
+  fireEvent.change(screen.getByRole("combobox", { name: "Source" }), {
+    target: { value: "Claude" },
+  });
+  expect(screen.getByRole("heading", { name: "Software Engineer" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Data Engineer" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open posting for Software Engineer" }))
+    .toHaveAttribute("href", "https://jobs.example/2");
+  fireEvent.change(screen.getByRole("combobox", { name: "Status" }), {
+    target: { value: "Applied" },
+  });
+  expect(screen.getByRole("heading", { name: "No matching jobs" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByRole("heading", { name: "Data Engineer" })).toBeInTheDocument();
+});

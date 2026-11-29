@@ -1,6 +1,6 @@
 # CareerLift
 
-CareerLift is a local-first career workspace with a separate job board. Home lets you create and view personal workspaces. The Job board at `/jobs` reads both Job Search tabs through Google Sheets and shows deduplicated listings saved in SQLite.
+CareerLift is a local-first career workspace with a separate job board. Home lets you create and view personal workspaces. The Job board at `/jobs` shows deduplicated listings saved in SQLite. Search by role, company, or location, filter by source or status, and sort by recently added or role title. **Sync now** reads both Job Search tabs and reports added, matched, and rejected rows.
 
 React, TypeScript, and Material UI power the frontend, which builds with Vite. FastAPI serves the UI and API from one loopback address. SQLAlchemy connects to SQLite, and Alembic manages database migrations. SQLite lives outside the checkout. The app runs locally without sign-in, Docker, cloud credentials, or AI services.
 
@@ -24,7 +24,7 @@ python -m alembic upgrade head
 python -m app
 ```
 
-Open `http://127.0.0.1:8000` on the same machine. The board checks database readiness at `/api/health`.
+Open `http://127.0.0.1:8000/jobs` on the same machine for the job board. The workspace home is at `/`. The board can show previously saved jobs before you connect Google.
 
 ## Connect Job Search
 
