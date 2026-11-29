@@ -2,11 +2,11 @@
 
 CareerLift is a local-first personal job board. CareerLift reads both Job Search tabs through Google Sheets, deduplicates listings, and stores jobs locally in SQLite. The board currently shows a sync summary. Displaying and tracking individual jobs in the board is upcoming.
 
-React, TypeScript, and Material UI power the frontend. FastAPI serves the UI and API from one loopback address. SQLAlchemy connects to SQLite, and Alembic manages database migrations. SQLite lives outside the checkout. The app runs locally without sign-in, Docker, cloud credentials, or AI services.
+React, TypeScript, and Material UI power the frontend, which builds with Vite. FastAPI serves the UI and API from one loopback address. SQLAlchemy connects to SQLite, and Alembic manages database migrations. SQLite lives outside the checkout. The app runs locally without sign-in, Docker, cloud credentials, or AI services.
 
 ## Run locally
 
-Use Python 3.12, Node.js 20 or newer, and npm. From the repository root, build the frontend and create a Python virtual environment:
+Use Python 3.12, Node.js 24.15 or newer on the 24 LTS line, and npm. From the repository root, build the frontend and create a Python virtual environment:
 
 ```sh
 cd frontend
@@ -51,6 +51,10 @@ python -m app.import_jobs "Claude daily job search" /path/to/rows.json
 ```
 
 The other supported tab is `ChatGPT daily job search`. The importer reports added and matched rows plus validation errors by spreadsheet row number. A run with row errors saves valid rows and exits with a nonzero status. Re-running an import preserves the job's local status and notes. Use this command to test or import offline data without Google authorization.
+
+## Earlier application
+
+The local-first refactor retired the earlier sign-in, resume analysis, and learning tracker screens with their Flask and TiDB backend. Their source is preserved in [the pre-refactor revision](https://github.com/NDT2000/CareerLift/tree/3e029c3).
 
 ## Development
 

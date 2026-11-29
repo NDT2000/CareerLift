@@ -58,7 +58,7 @@ export default function App() {
       <CssBaseline />
       <Box component="header" sx={{ borderBottom: 1, borderColor: "divider", py: 2 }}>
         <Container maxWidth="md">
-          <Typography variant="h6" component="p" fontWeight={700}>CareerLift</Typography>
+          <Typography variant="h6" component="p" sx={{ fontWeight: 700 }}>CareerLift</Typography>
         </Container>
       </Box>
       <Container component="main" maxWidth="md" sx={{ py: { xs: 4, md: 7 } }}>
@@ -80,7 +80,7 @@ export default function App() {
               <Box role="status" sx={{ mt: 2, textAlign: "left" }}>
                 {Object.entries(report).map(([tab, result]) => (
                   <Box component="section" key={tab} sx={{ mb: 2 }}>
-                    <Typography component="h3" fontWeight={700}>{tab}</Typography>
+                    <Typography component="h3" sx={{ fontWeight: 700 }}>{tab}</Typography>
                     <Typography>
                       {result.added} added, {result.matched} matched, {result.errors.length} rejected
                     </Typography>

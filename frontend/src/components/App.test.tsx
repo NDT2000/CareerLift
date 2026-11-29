@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
 import App from "./App";
 
 const originalFetch = globalThis.fetch;
@@ -8,7 +9,7 @@ afterEach(() => {
 });
 
 test("opens the job board when the local database is ready", async () => {
-  globalThis.fetch = jest.fn().mockResolvedValue({
+  globalThis.fetch = vi.fn().mockResolvedValue({
     ok: true,
     json: async () => ({ status: "ok" }),
   });
@@ -20,14 +21,14 @@ test("opens the job board when the local database is ready", async () => {
 });
 
 test("reports an unavailable database", async () => {
-  globalThis.fetch = jest.fn().mockResolvedValue({ ok: false });
+  globalThis.fetch = vi.fn().mockResolvedValue({ ok: false });
   render(<App />);
 
   expect(await screen.findByRole("alert")).toHaveTextContent("The local database is unavailable");
 });
 
 test("syncs both tabs and shows the import report", async () => {
-  globalThis.fetch = jest.fn()
+  globalThis.fetch = vi.fn()
     .mockResolvedValueOnce({ ok: true, json: async () => ({ status: "ok" }) })
     .mockResolvedValueOnce({
       ok: true,
