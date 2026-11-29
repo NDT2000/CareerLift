@@ -1,0 +1,68 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.staticfiles import StaticFiles
+
+from app.config import CHECKOUT, Settings
+from app.db import database_engine
+from app.google_sheets import SheetsError, sync_google_sheets
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings()
+    engine = database_engine(settings.database_path)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        try:
+            yield
+        finally:
+            engine.dispose()
+
+    app = FastAPI(
+        title="CareerLift", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
+    )
+
+    @app.middleware("http")
+    async def guard_writes(request: Request, call_next):
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            expected_origin = f"{request.url.scheme}://{request.url.netloc}"
+            if request.headers.getlist("origin") != [expected_origin]:
+                return JSONResponse({"detail": "Same-origin request required"}, status_code=403)
+        return await call_next(request)
+
+    app.add_middleware(
+        TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"], www_redirect=False
+    )
+
+    @app.get("/api/health")
+    def health():
+        if not settings.database_path.is_file():
+            raise HTTPException(status_code=503, detail="Database setup required")
+        try:
+            with engine.connect() as connection:
+                revision = connection.execute(text("SELECT version_num FROM alembic_version"))
+                if revision.scalar() is None:
+                    raise HTTPException(status_code=503, detail="Database setup required")
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Database unavailable") from None
+        return {"status": "ok"}
+
+    @app.post("/api/google-sheets/sync")
+    def sync():
+        try:
+            return sync_google_sheets(engine, settings.google_spreadsheet_id)
+        except SheetsError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from None
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Check local database migrations.") from None
+
+    frontend = CHECKOUT / "frontend" / "build"
+    if (frontend / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=frontend, html=True), name="frontend")
+
+    return app

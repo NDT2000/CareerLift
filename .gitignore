@@ -1,11 +1,29 @@
-# Docker
-.dockerignore
-docker-compose.yml
-
-# IDE
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.sqlite*
+*.db
+*.db-*
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.pdf
+*.docx
+/backups/
+/data/
+/logs/
+/resumes/
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+build/
+.DS_Store
 .idea/
 .vscode/
-
-# Node
-node_modules/
-npm-debug.log
