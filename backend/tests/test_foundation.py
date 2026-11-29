@@ -32,7 +32,7 @@ def test_startup_after_repeatable_migration(settings):
         assert client.get("/api/health").json() == {"status": "ok"}
         with sqlite3.connect(settings.database_path) as connection:
             assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [
-                ("0001",)
+                ("0002",)
             ]
 
 
