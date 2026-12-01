@@ -5,6 +5,15 @@ import { localDate } from "./application";
 
 const originalFetch = globalThis.fetch;
 
+function mockEmptyMatchReviews() {
+  const mockedFetch = globalThis.fetch;
+  globalThis.fetch = vi.fn((request, init) =>
+    request === "/api/job-matches"
+      ? Promise.resolve({ ok: true, json: async () => [] } as Response)
+      : mockedFetch(request, init),
+  );
+}
+
 afterEach(() => {
   globalThis.fetch = originalFetch;
   window.history.replaceState(null, "", "/");
@@ -16,6 +25,7 @@ test("opens the job board when the local database is ready", async () => {
     ok: true,
     json: async () => [],
   });
+  mockEmptyMatchReviews();
   render(<App />);
 
   expect(screen.getByRole("heading", { name: "Job Search" })).toBeInTheDocument();
@@ -26,6 +36,7 @@ test("opens the job board when the local database is ready", async () => {
 test("reports an unavailable database", async () => {
   window.history.replaceState(null, "", "/jobs");
   globalThis.fetch = vi.fn().mockResolvedValue({ ok: false });
+  mockEmptyMatchReviews();
   render(<App />);
 
   expect(await screen.findByRole("alert")).toHaveTextContent("The local database is unavailable");
@@ -51,6 +62,7 @@ test("syncs both tabs and shows the import report", async () => {
         status: "New", apply_url: "https://jobs.example/1", sources: ["Claude", "ChatGPT"],
       }],
     });
+  mockEmptyMatchReviews();
   render(<App />);
 
   fireEvent.click(await screen.findByRole("button", { name: "Sync Sheets" }));
@@ -67,6 +79,7 @@ test("opens the workspace home and creates a workspace", async () => {
     .mockResolvedValueOnce({
       ok: true, json: async () => ({ id: 1, name: "Backend roles", description: "" }),
     });
+  mockEmptyMatchReviews();
   render(<App />);
   expect(screen.getByRole("heading", { name: "Your workspaces" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Job Search" })).toHaveAttribute("href", "/");
@@ -92,6 +105,7 @@ test("finds jobs by location and filters by source", async () => {
       },
     ],
   });
+  mockEmptyMatchReviews();
   render(<App />);
   await screen.findByRole("table");
   fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), {
@@ -129,6 +143,7 @@ test("marks an Up next job Applied and updates the overview", async () => {
       ok: true,
       json: async () => ({ ...tracking, status: "Applied", notes: "Sent", submitted_on: today }),
     });
+  mockEmptyMatchReviews();
   render(<App />);
 
   const queue = await screen.findByRole("region", { name: "Up next" });
@@ -153,5 +168,50 @@ test("marks an Up next job Applied and updates the overview", async () => {
     body: JSON.stringify({
       status: "Applied", notes: "Sent", application_deadline: null, submitted_on: today,
     }),
+  });
+});
+
+test("runs Career Ops discovery and links a possible match", async () => {
+  const original = {
+    id: 7, title: "Platform Engineer", company: "Example", location: "Toronto",
+    status: "Applied", apply_url: "https://jobs.example/7", sources: ["Claude"],
+    submitted_on: null, sheet_deadline: null, application_deadline: null,
+  };
+  let phase = "before";
+  globalThis.fetch = vi.fn(async (path) => {
+    if (path === "/api/career-ops/scan") {
+      phase = "review";
+      return Response.json({ added: 0, matched: 0, review: 1, errors: [], incomplete_boards: 0 });
+    }
+    if (path === "/api/job-matches/1/resolve") {
+      phase = "resolved";
+      return Response.json({ job_id: 7 });
+    }
+    if (path === "/api/job-matches") {
+      const reviews = phase === "review" ? [{
+        id: 1, title: "Platform Engineer", company: "Example", location: "Toronto",
+        apply_url: "https://other.example/job/7", source: "Career Ops", candidates: [original],
+      }] : [];
+      return Response.json(reviews);
+    }
+    return Response.json([
+      phase === "resolved" ? { ...original, sources: ["Career Ops", "Claude"] } : original,
+    ]);
+  });
+
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Scan with Career Ops" }));
+  const queue = await screen.findByRole("region", { name: "Review matches" });
+  expect(within(queue).getByRole("link", { name: "Open incoming posting" }))
+    .toHaveAttribute("href", "https://other.example/job/7");
+  fireEvent.click(within(queue).getByRole("button", { name: "Link to this job" }));
+  await screen.findByText(/1 found by Sheets and Career Ops/);
+  expect(screen.queryByRole("region", { name: "Review matches" })).not.toBeInTheDocument();
+  expect(within(screen.getByRole("table")).getByText("Applied")).toBeInTheDocument();
+  expect(globalThis.fetch).toHaveBeenCalledWith("/api/career-ops/scan", { method: "POST" });
+  expect(globalThis.fetch).toHaveBeenCalledWith("/api/job-matches/1/resolve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ job_id: 7 }),
   });
 });

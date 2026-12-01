@@ -278,3 +278,48 @@
   font-size: .86rem;
 }
 .application-history time { color: #4b635b; }
+
+.board-discovery {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem;
+}
+.board-discovery .board-sync { flex: 1 1 auto; }
+.board-discovery .board-sync-button { margin-left: auto; }
+.board-sync a { color: #d5e8e0; font-size: .78rem; }
+.board-sync a:hover { color: white; }
+.board-tag[data-source="Career Ops"] { background: #ebe8f6; color: #52407c; }
+
+.board-match {
+  padding: .9rem 1.25rem 1.1rem;
+  border-top: 1px solid var(--line);
+}
+.board-match-header, .board-match li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.board-match h3 { margin: 0; font-size: 1rem; }
+.board-match p { margin: .25rem 0 0; color: var(--muted); font-size: .85rem; }
+.board-match ul { margin: .7rem 0; padding: 0; list-style: none; }
+.board-match li {
+  padding: .65rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  background: #f7fbf8;
+}
+.board-match li + li { margin-top: .45rem; }
+.board-match-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.board-match-actions button {
+  border: 1px solid #86ac9e;
+  border-radius: .45rem;
+  padding: .35rem .55rem;
+  background: white;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+.board-match-actions button:disabled { cursor: wait; opacity: .65; }

@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from threading import Lock
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -9,9 +10,11 @@ from starlette.responses import FileResponse
 from starlette.staticfiles import StaticFiles
 
 from app.applications import ApplicationInput, get_application, update_application
+from app.career_ops import CareerOpsError, scan_and_import
 from app.config import CHECKOUT, Settings
 from app.db import database_engine
 from app.google_sheets import SheetsError, sync_google_sheets
+from app.job_matching import MatchDecision, list_match_reviews, resolve_match_review
 from app.jobs import list_jobs
 from app.workspaces import WorkspaceInput, create_workspace, list_workspaces
 
@@ -19,6 +22,7 @@ from app.workspaces import WorkspaceInput, create_workspace, list_workspaces
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     engine = database_engine(settings.database_path)
+    scanning = Lock()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -64,6 +68,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=error.status_code, detail=str(error)) from None
         except SQLAlchemyError:
             raise HTTPException(status_code=503, detail="Check local database migrations.") from None
+
+    @app.post("/api/career-ops/scan")
+    def scan():
+        if not scanning.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="A Career Ops scan is already running.")
+        try:
+            return scan_and_import(engine, settings.career_ops_checkout, settings.career_ops_portals)
+        except CareerOpsError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from None
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Check local database migrations.") from None
+        finally:
+            scanning.release()
+
+    @app.get("/api/job-matches")
+    def job_matches():
+        try:
+            return list_match_reviews(engine)
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Could not load matching suggestions.") from None
+
+    @app.post("/api/job-matches/{review_id}/resolve")
+    def decide_match(review_id: int, decision: MatchDecision):
+        try:
+            job_id = resolve_match_review(engine, review_id, decision.job_id)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Could not save the match decision.") from None
+        if job_id is None:
+            raise HTTPException(status_code=404, detail="This matching suggestion is no longer pending.")
+        return {"job_id": job_id}
 
     @app.get("/api/workspaces")
     def workspaces():

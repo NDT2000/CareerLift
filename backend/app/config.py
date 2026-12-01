@@ -25,6 +25,9 @@ class Settings(BaseSettings):
 
     google_spreadsheet_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]+$")
 
+    career_ops_checkout: Path | None = None
+    career_ops_portals: Path | None = None
+
     @field_validator("database_path")
     @classmethod
     def outside_checkout(cls, path: Path) -> Path:

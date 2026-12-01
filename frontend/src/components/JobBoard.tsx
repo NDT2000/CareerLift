@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, CircularProgress } from "@mui/material";
 import JobDetails from "./JobDetails";
+import MatchReviews, { type MatchReview } from "./MatchReviews";
 import {
   applicationStatuses, deadlineFor, shortDate, statusLabel, summarizeJobs,
   type Application, type Job,
@@ -10,22 +11,52 @@ import "./job-board.css";
 type TabReport = {
   added: number;
   matched: number;
+  review?: number;
   errors: { row: number; error: string }[];
 };
 
-async function loadJobs(signal?: AbortSignal): Promise<Job[]> {
-  const response = await fetch("/api/jobs", { signal });
-  if (!response.ok) throw new Error("The local database is unavailable.");
-  return response.json();
+type ScanReport = TabReport & { incomplete_boards: number };
+type DiscoverySource = "sheets" | "career-ops";
+
+async function loadBoard(signal?: AbortSignal): Promise<{ jobs: Job[]; reviews: MatchReview[] }> {
+  const [jobs, reviews] = await Promise.all([
+    fetch("/api/jobs", { signal }),
+    fetch("/api/job-matches", { signal }),
+  ]);
+  if (!jobs.ok || !reviews.ok) throw new Error("The local database is unavailable.");
+  return { jobs: await jobs.json(), reviews: await reviews.json() };
+}
+
+function ImportReport({ report, rowLabel }: { report: TabReport; rowLabel: string }) {
+  return (
+    <>
+      <p>
+        {report.added} added, {report.matched} matched, {report.errors.length} rejected
+        {report.review ? `, ${report.review} to review` : ""}
+      </p>
+      {report.errors.length > 0 && (
+        <details>
+          <summary>Rejected rows</summary>
+          <ul>{report.errors.map(({ row, error }) => (
+            <li key={row}>{rowLabel} {row}: {error}</li>
+          ))}</ul>
+        </details>
+      )}
+    </>
+  );
 }
 
 export default function JobBoard() {
   const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [reviews, setReviews] = useState<MatchReview[]>([]);
   const [loadError, setLoadError] = useState(false);
 
-  const [syncing, setSyncing] = useState(false);
-  const [syncError, setSyncError] = useState("");
-  const [report, setReport] = useState<Record<string, TabReport> | null>(null);
+  const [discovering, setDiscovering] = useState<DiscoverySource | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [sheetsReport, setSheetsReport] = useState<Record<string, TabReport> | null>(null);
+  const [scanReport, setScanReport] = useState<ScanReport | null>(null);
+  const busy = discovering !== null || resolving;
 
   const [search, setSearch] = useState("");
   const [source, setSource] = useState("");
@@ -57,30 +88,73 @@ export default function JobBoard() {
   const sourceOptions = [...new Set(jobs?.flatMap((job) => job.sources) ?? [])].sort();
   const statusOptions = [...new Set([...applicationStatuses, ...(jobs?.map((job) => job.status) ?? [])])];
 
-  async function syncNow() {
-    setSyncing(true);
-    setSyncError("");
-    setReport(null);
+  const overlaps = jobs?.filter((job) =>
+    job.sources.includes("Career Ops") && job.sources.some((item) => item === "Claude" || item === "ChatGPT"),
+  ).length ?? 0;
+
+  async function refreshBoard() {
+    const board = await loadBoard();
+    setJobs(board.jobs);
+    setReviews(board.reviews);
+  }
+
+  async function discover(provider: DiscoverySource) {
+    const sheets = provider === "sheets";
+    setDiscovering(provider);
+    setActionError("");
+    if (sheets) setSheetsReport(null);
+    else setScanReport(null);
     try {
-      const response = await fetch("/api/google-sheets/sync", { method: "POST" });
+      const path = sheets ? "/api/google-sheets/sync" : "/api/career-ops/scan";
+      const response = await fetch(path, { method: "POST" });
       const result = await response.json();
       if (!response.ok) {
-        throw new Error(result.detail ?? "Google Sheets sync failed.");
+        throw new Error(result.detail ?? (sheets ? "Google Sheets sync failed." : "Career Ops scan failed."));
       }
-      setReport(result);
-      setJobs(await loadJobs());
+      if (sheets) setSheetsReport(result);
+      else setScanReport(result);
+      await refreshBoard();
     } catch (error) {
-      setSyncError(error instanceof Error ? error.message : "Google Sheets sync failed.");
+      setActionError(error instanceof Error ? error.message : "Could not load discoveries.");
     } finally {
-      setSyncing(false);
+      setDiscovering(null);
+    }
+  }
+
+  async function resolveMatch(reviewId: number, jobId: number | null) {
+    setResolving(true);
+    setActionError("");
+    setSaved("");
+    try {
+      const response = await fetch(`/api/job-matches/${reviewId}/resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_id: jobId }),
+      });
+      if (!response.ok) {
+        const result = await response.json();
+        throw new Error(result.detail ?? "Could not save the match decision.");
+      }
+      setReviews((items) => items.filter((review) => review.id !== reviewId));
+      setSaved(jobId === null ? "Saved as a separate job." : "Linked to the existing job.");
+      await refreshBoard();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : "Could not save the match decision.");
+    } finally {
+      setResolving(false);
     }
   }
 
   useEffect(() => {
     const controller = new AbortController();
 
-    loadJobs(controller.signal).then(
-      (items) => { if (!controller.signal.aborted) setJobs(items); },
+    loadBoard(controller.signal).then(
+      (board) => {
+        if (!controller.signal.aborted) {
+          setJobs(board.jobs);
+          setReviews(board.reviews);
+        }
+      },
       () => { if (!controller.signal.aborted) setLoadError(true); },
     );
     return () => controller.abort();
@@ -94,34 +168,49 @@ export default function JobBoard() {
           <p>Review openings and keep your applications moving.</p>
         </div>
         {jobs && (
-          <section className="board-sync" aria-labelledby="sync-title">
-            <div>
-              <h2 id="sync-title">Job Search sync</h2>
-              <span>Google Sheets · Read-only</span>
-            </div>
-            <button type="button" onClick={syncNow} disabled={syncing} className="board-sync-button">
-              <span aria-hidden="true" className={syncing ? "board-syncing" : ""}>↻</span>
-              {syncing ? "Syncing…" : "Sync Sheets"}
-            </button>
-          </section>
+          <div className="board-discovery">
+            <section className="board-sync" aria-labelledby="sync-title">
+              <div>
+                <h2 id="sync-title">Job Search sync</h2>
+                <span>Google Sheets · Read-only</span>
+              </div>
+              <button type="button" onClick={() => discover("sheets")} disabled={busy} className="board-sync-button">
+                <span aria-hidden="true" className={discovering === "sheets" ? "board-syncing" : ""}>↻</span>
+                {discovering === "sheets" ? "Syncing…" : "Sync Sheets"}
+              </button>
+            </section>
+            <section className="board-sync" aria-labelledby="career-ops-title">
+              <div>
+                <h2 id="career-ops-title">Career Ops</h2>
+                <a href="https://github.com/career-ops-hq/career-ops" target="_blank"
+                  rel="noopener noreferrer">By @santifer and contributors</a>
+              </div>
+              <button type="button" onClick={() => discover("career-ops")} disabled={busy} className="board-sync-button">
+                {discovering === "career-ops" ? "Scanning…" : "Scan with Career Ops"}
+              </button>
+            </section>
+          </div>
         )}
       </section>
 
-      {syncError && <Alert severity="error">{syncError}</Alert>}
-      {report && (
+      {actionError && <Alert severity="error">{actionError}</Alert>}
+      {(sheetsReport || scanReport) && (
         <div className="board-sync-results" role="status">
-          {Object.entries(report).map(([tab, result]) => (
+          {Object.entries(sheetsReport ?? {}).map(([tab, result]) => (
             <section key={tab}>
               <h3>{tab}</h3>
-              <p>{result.added} added, {result.matched} matched, {result.errors.length} rejected</p>
-              {result.errors.length > 0 && (
-                <details>
-                  <summary>Rejected rows</summary>
-                  <ul>{result.errors.map(({ row, error }) => <li key={row}>Row {row}: {error}</li>)}</ul>
-                </details>
-              )}
+              <ImportReport report={result} rowLabel="Row" />
             </section>
           ))}
+          {scanReport && (
+            <section>
+              <h3>Career Ops scan</h3>
+              <ImportReport report={scanReport} rowLabel="History row" />
+              {scanReport.incomplete_boards > 0 && (
+                <p>{scanReport.incomplete_boards} boards failed or returned incomplete results.</p>
+              )}
+            </section>
+          )}
         </div>
       )}
 
@@ -155,7 +244,7 @@ export default function JobBoard() {
                 {nextJobs.map(({ job, deadline }) => (
                   <li key={job.id}>
                     <div>
-                      <button className="board-job-title" type="button" disabled={syncing}
+                      <button className="board-job-title" type="button" disabled={busy}
                         onClick={() => setSelected(job)}>{job.title}</button>
                       <span className="board-queue-company">{job.company}</span>
                     </div>
@@ -177,10 +266,14 @@ export default function JobBoard() {
             )}
           </section>
 
+          <MatchReviews reviews={reviews} disabled={busy} onResolve={resolveMatch} />
+
           <section className="board-results" aria-labelledby="saved-jobs">
             <div className="board-section-title">
               <h2 id="saved-jobs">Job board</h2>
-              <span aria-live="polite">{visibleJobs.length} of {jobs.length} jobs</span>
+              <span aria-live="polite">
+                {visibleJobs.length} of {jobs.length} jobs · {overlaps} found by Sheets and Career Ops
+              </span>
             </div>
             <div className="board-controls">
               <label className="board-search">
@@ -226,7 +319,7 @@ export default function JobBoard() {
                       return (
                         <tr key={job.id}>
                           <th scope="row">
-                            <h3><button className="board-job-title" type="button" disabled={syncing}
+                            <h3><button className="board-job-title" type="button" disabled={busy}
                               onClick={() => setSelected(job)}>{job.title}</button></h3>
                             <span>{job.company}</span>
                           </th>
@@ -261,7 +354,7 @@ export default function JobBoard() {
                 <h3>{jobs.length ? "No matching jobs" : "No jobs yet"}</h3>
                 <p>{jobs.length
                   ? "Try a different search or clear your filters."
-                  : "Connect Job Search and use Sync Sheets to import your first listings."}</p>
+                  : "Sync your Google Sheet or scan with Career Ops to import your first listings."}</p>
                 {jobs.length > 0 && (
                   <button type="button" onClick={() => { setSearch(""); setSource(""); setStatus(""); }}>
                     Clear filters

@@ -18,6 +18,7 @@ export type Job = Tracking & {
   apply_url: string | null;
   sources: string[];
   sheet_deadline: string | null;
+  source_deadline?: string | null;
 };
 
 export type Application = Tracking & {
@@ -39,7 +40,7 @@ export function localDate(date = new Date()) {
 }
 
 export function deadlineFor(job: Job) {
-  return job.application_deadline ?? job.sheet_deadline;
+  return job.application_deadline ?? job.source_deadline ?? job.sheet_deadline;
 }
 
 export function shortDate(date: string) {

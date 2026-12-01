@@ -4,4 +4,6 @@ React and Material UI provide Job Search at `/` (also available at `/jobs`) and 
 
 SQLAlchemy owns SQLite connection configuration, including foreign key enforcement. Alembic manages schema revisions. SQLite stores workspaces, jobs, discovery source listings, and application status changes. The application update commits the current status and its history together. Google Sheets imports update discovery records. The Job Search overview derives counts from the saved submissions and deadlines using the browser's calendar.
 
+Career Ops runs as an optional standalone Node process using a configured checkout and a temporary scan directory. CareerLift reads the scan receipt and imports listed rows from its scan history. Confirmed matches add source records to the same job. Potential matches stage the incoming row until the user links it or saves it separately. Both decisions preserve existing application records.
+
 The previous Flask, TiDB, AWS and AI implementation is available in Git history. Existing remote data stays outside this migration. Inventory and verify backups before any separately authorized remote cleanup.

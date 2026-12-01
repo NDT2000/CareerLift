@@ -1,6 +1,6 @@
 # CareerLift
 
-CareerLift is a local-first application tracker. The main **Job Search** page combines application counts, a prioritized **Up next** queue, and a searchable job board. **Sync Sheets** reads the Claude and ChatGPT tabs of your Job Search spreadsheet and reports added, matched, and rejected rows.
+CareerLift is a local-first application tracker. The main **Job Search** page combines application counts, a prioritized **Up next** queue, and a searchable job board. **Sync Sheets** reads the Claude and ChatGPT tabs of your Job Search spreadsheet. **Scan with Career Ops** is an optional source of public postings. The board shows how many openings both sources found.
 
 React, TypeScript, and Material UI power the frontend, which builds with Vite. FastAPI serves the UI and API from one loopback address. SQLAlchemy connects to SQLite, and Alembic manages database migrations. SQLite lives outside the checkout. The app runs locally without sign-in, Docker, cloud credentials, or AI services.
 
@@ -49,6 +49,48 @@ A deadline entered in CareerLift takes precedence over spreadsheet dates. For au
 3. Approve read-only access in the browser. CareerLift uses the OS credential store for the saved authorization. Start or restart `python -m app` from the same shell, open **Job Search**, and click **Sync Sheets**.
 
 The app requests the read-only Google Sheets scope and reads only the configured spreadsheet's `Claude daily job search` and `ChatGPT daily job search` tabs. Each click fetches current rows and displays a summary for both tabs. Application status and notes stay local. A Google OAuth app in Testing mode can issue refresh tokens that expire after seven days. If consent expires or is revoked, rerun the connection command.
+
+## Discover jobs with Career Ops
+
+CareerLift supports the standalone scanner at upstream revision `7c30a033beb25cfa63bcebc44991c6af21148cc0`. Install it as a separate checkout using Node.js 24. From the CareerLift repository root:
+
+```sh
+git clone https://github.com/career-ops-hq/career-ops.git ../career-ops
+git -C ../career-ops checkout 7c30a033beb25cfa63bcebc44991c6af21148cc0
+```
+
+From the new `career-ops` checkout, install its npm dependencies. The public API scanner works without a browser package download, so run `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install` on Bash, or set `$env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"` and run `npm install` on PowerShell.
+
+Create a trusted `portals.yml` outside CareerLift. Start with one or two public ATS boards. For example:
+
+```yaml
+tracked_companies:
+  - name: Datadog
+    careers_url: https://job-boards.greenhouse.io/datadog
+    provider: greenhouse
+    enabled: true
+job_boards: []
+```
+
+In the shell used to start CareerLift, configure the two absolute paths. On Bash:
+
+```sh
+export CAREERLIFT_CAREER_OPS_CHECKOUT="/absolute/path/to/career-ops"
+export CAREERLIFT_CAREER_OPS_PORTALS="/absolute/path/to/portals.yml"
+```
+
+On PowerShell:
+
+```powershell
+$env:CAREERLIFT_CAREER_OPS_CHECKOUT = "C:\path\to\career-ops"
+$env:CAREERLIFT_CAREER_OPS_PORTALS = "C:\path\to\portals.yml"
+```
+
+From CareerLift's `backend`, apply `python -m alembic upgrade head` and restart `python -m app`. Click **Scan with Career Ops** on Job Search. The scanner needs outbound access to your selected public job boards. CareerLift gives each scan a temporary data directory and imports the public listing fields from its scan history.
+
+When a direct posting URL or employer-scoped requisition ID matches a saved job, CareerLift adds the discovery source to that job. If the role and employer match and the locations are compatible but the identifiers are inconclusive, **Review matches** lets you compare the links, link the incoming listing to a saved job, or keep it separate. The scan summary distinguishes added, matched, and review rows. Existing application statuses, notes, and history stay with their saved jobs.
+
+Optional job discovery is powered by [Career Ops](https://github.com/career-ops-hq/career-ops), created by Santiago Fernández de Valderrama (`@santifer`) and the Career Ops contributors. Their code is [MIT-licensed](https://github.com/career-ops-hq/career-ops/blob/7c30a03/LICENSE).
 
 ## Import job rows locally
 

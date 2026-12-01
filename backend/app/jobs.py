@@ -1,12 +1,15 @@
 """Normalize tabular Google Sheets values and store listings with their provenance."""
 
+import re
 from dataclasses import dataclass
 from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.engine import Connection, Engine
 
+CAREER_OPS = "Career Ops"
 TABS = {"Claude daily job search": "Claude", "ChatGPT daily job search": "ChatGPT"}
 COLUMNS = set("""
     job_id region role_title role_category company city country work_mode experience_required
@@ -36,6 +39,16 @@ sources = sa.Table(
     sa.Column("apply_url", sa.Text, index=True),
     sa.Column("listing", sa.JSON, nullable=False),
     sa.Index("ix_job_sources_requisition", "company_key", "requisition_id"),
+)
+
+match_reviews = sa.Table(
+    "match_reviews", metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("source", sa.Text, nullable=False),
+    sa.Column("row_key", sa.Text, nullable=False),
+    sa.Column("listing", sa.JSON, nullable=False),
+    sa.Column("candidate_ids", sa.JSON, nullable=False),
+    sa.UniqueConstraint("source", "row_key"),
 )
 
 
@@ -76,6 +89,41 @@ def normalize_url(value: str) -> str | None:
     return urlunsplit((url.scheme, netloc, url.path or "/", query, url.fragment))
 
 
+
+def direct_posting_url(url: str) -> bool:
+    location = urlsplit(url)
+    if any(
+        key.lower() in {"gh_jid", "jobid", "job_id", "posting_id", "requisition_id"} and value
+        for key, value in parse_qsl(location.query)
+    ):
+        return True
+    parts = location.path.strip("/").lower().split("/")
+    host = location.hostname or ""
+    if host.endswith((".greenhouse.io", ".lever.co", ".ashbyhq.com")) and len(parts) < 2:
+        return False
+    return bool(parts[-1]) and parts[-1] not in {
+        "board", "boards", "jobs", "careers", "positions", "openings", "search", "listings",
+    }
+
+
+def prepare_listing(source: str, fields: dict) -> Listing:
+    if not fields.get("role_title") or not fields.get("company"):
+        raise ValueError("role_title and company are required")
+    company = " ".join(fields["company"].casefold().split())
+    requisition = fields.get("requisition_id")
+    url = normalize_url(fields.get("apply_url", ""))
+    if fields.get("job_id"):
+        row_key = "id:" + fields["job_id"]
+    elif url and (direct_posting_url(url) or (source != CAREER_OPS and not requisition)):
+        row_key = "url:" + url
+    elif requisition:
+        row_key = f"req:{company}\x1f{requisition}"
+    else:
+        raise ValueError("A job_id, direct apply_url, or requisition_id is required")
+    listing = {key: value for key, value in fields.items() if key not in LOCAL_FIELDS}
+    return Listing(source, row_key, company, requisition, url, listing)
+
+
 def parse_tab(tab: str, values: list[list]) -> tuple[list[tuple[int, Listing]], list[dict]]:
     source = TABS[tab]
     if not isinstance(values, list) or not values or not isinstance(values[0], list):
@@ -101,23 +149,8 @@ def parse_tab(tab: str, values: list[list]) -> tuple[list[tuple[int, Listing]], 
                 for key, value in zip(headers, row)
                 if value is not None and str(value).strip()
             }
-            if not fields:
-                continue
-            if not fields.get("role_title") or not fields.get("company"):
-                raise ValueError("role_title and company are required")
-            company = " ".join(fields["company"].casefold().split())
-            requisition = fields.get("requisition_id")
-            url = normalize_url(fields.get("apply_url", ""))
-            if fields.get("job_id"):
-                row_key = "id:" + fields["job_id"]
-            elif url:
-                row_key = "url:" + url
-            elif requisition:
-                row_key = f"req:{company}\x1f{requisition}"
-            else:
-                raise ValueError("A job_id, apply_url, or requisition_id is required")
-            listing = {key: value for key, value in fields.items() if key not in LOCAL_FIELDS}
-            listings.append((number, Listing(source, row_key, company, requisition, url, listing)))
+            if fields:
+                listings.append((number, prepare_listing(source, fields)))
         except ValueError as error:
             errors.append({"row": number, "error": str(error)})
     return listings, errors
@@ -138,55 +171,131 @@ def import_tabs(engine: Engine, tabs: dict[str, list[list]]) -> dict:
         }
 
 
-def store_listings(connection: Connection, listings: list[tuple[int, Listing]], errors: list[dict]):
-    added = matched = 0
-    for number, listing in listings:
-        key = sa.and_(
-            sources.c.source == listing.source, sources.c.row_key == listing.row_key
-        )
-        identities = [key]
-        if listing.apply_url:
-            identities.append(sa.and_(
-                sources.c.company_key == listing.company_key,
-                sources.c.apply_url == listing.apply_url,
-            ))
+
+def listing_key(table: sa.Table, listing: Listing):
+    return sa.and_(table.c.source == listing.source, table.c.row_key == listing.row_key)
+
+
+def candidate_location(fields: dict) -> str:
+    value = fields.get("city") or fields.get("location_details", "").split(",", 1)[0]
+    return match_words(value)
+
+
+def match_words(value: str) -> str:
+    return " ".join(re.findall(r"\w+", value.casefold()))
+
+
+def conflicting_requisitions(stored_id: str | None, listing: Listing) -> bool:
+    return bool(stored_id and listing.requisition_id and stored_id != listing.requisition_id)
+
+
+def possible_matches(connection: Connection, listing: Listing) -> list[int]:
+    other_source = (
+        sources.c.source.in_(tuple(TABS.values()))
+        if listing.source == CAREER_OPS else sources.c.source == CAREER_OPS
+    )
+    rows = connection.execute(sa.select(
+        sources.c.job_id, sources.c.listing, sources.c.requisition_id,
+    ).where(sources.c.company_key == listing.company_key, other_source))
+    title = match_words(listing.fields["role_title"])
+    city = candidate_location(listing.fields)
+    country = match_words(listing.fields.get("country", ""))
+    candidates = set()
+    for row in rows:
+        if conflicting_requisitions(row.requisition_id, listing):
+            continue
+        other_city = candidate_location(row.listing)
+        other_country = match_words(row.listing.get("country", ""))
+        if (
+            match_words(row.listing["role_title"]) == title
+            and (not city or not other_city or city == other_city)
+            and (not country or not other_country or country == other_country)
+        ):
+            candidates.add(row.job_id)
+    return sorted(candidates)
+
+
+def strong_matches(connection: Connection, listing: Listing) -> set[int]:
+    identities = [listing_key(sources, listing)]
+    if listing.apply_url and direct_posting_url(listing.apply_url):
+        same_url = sources.c.apply_url == listing.apply_url
         if listing.requisition_id:
-            identities.append(sa.and_(
-                sources.c.company_key == listing.company_key,
+            same_url = sa.and_(same_url, sa.or_(
+                sources.c.company_key != listing.company_key,
+                sources.c.requisition_id.is_(None),
                 sources.c.requisition_id == listing.requisition_id,
             ))
-        ids = set(connection.scalars(sa.select(sources.c.job_id).where(sa.or_(*identities))))
+        identities.append(same_url)
+    if listing.requisition_id:
+        identities.append(sa.and_(
+            sources.c.company_key == listing.company_key,
+            sources.c.requisition_id == listing.requisition_id,
+        ))
+    return set(connection.scalars(sa.select(sources.c.job_id).where(sa.or_(*identities))))
+
+
+def save_listing(connection: Connection, listing: Listing, job_id: int | None = None) -> int:
+    if job_id is None:
+        job_id = connection.execute(jobs.insert()).inserted_primary_key[0]
+    values = {
+        "job_id": job_id,
+        "company_key": listing.company_key,
+        "requisition_id": listing.requisition_id,
+        "apply_url": listing.apply_url,
+        "listing": listing.fields,
+    }
+    statement = insert(sources).values(source=listing.source, row_key=listing.row_key, **values)
+    connection.execute(statement.on_conflict_do_update(
+        index_elements=[sources.c.source, sources.c.row_key], set_=values,
+    ))
+    connection.execute(match_reviews.delete().where(listing_key(match_reviews, listing)))
+    return job_id
+
+
+def store_listings(connection: Connection, listings: list[tuple[int, Listing]], errors: list[dict]):
+    added = matched = review = 0
+    for number, listing in listings:
+        ids = strong_matches(connection, listing)
         if len(ids) > 1:
             errors.append({"row": number, "error": "Conflicting posting identifiers"})
             continue
         if ids:
-            job_id = ids.pop()
+            save_listing(connection, listing, ids.pop())
             matched += 1
-        else:
-            job_id = connection.execute(jobs.insert()).inserted_primary_key[0]
-            added += 1
-        updates = {
-            "job_id": job_id, "company_key": listing.company_key,
-            "requisition_id": listing.requisition_id, "apply_url": listing.apply_url,
-            "listing": listing.fields,
-        }
-        result = connection.execute(sources.update().where(key).values(**updates))
-        if not result.rowcount:
-            connection.execute(sources.insert().values(
-                source=listing.source, row_key=listing.row_key, **updates
+            continue
+        candidates = possible_matches(connection, listing)
+        if candidates:
+            values = {"listing": listing.fields, "candidate_ids": candidates}
+            statement = insert(match_reviews).values(
+                source=listing.source, row_key=listing.row_key, **values,
+            )
+            connection.execute(statement.on_conflict_do_update(
+                index_elements=[match_reviews.c.source, match_reviews.c.row_key], set_=values,
             ))
-    return {"added": added, "matched": matched, "errors": sorted(errors, key=lambda e: e["row"])}
+            review += 1
+        else:
+            save_listing(connection, listing)
+            added += 1
+    report = {"added": added, "matched": matched, "errors": sorted(errors, key=lambda e: e["row"])}
+    if review:
+        report["review"] = review
+    return report
 
 
-def list_jobs(engine: Engine) -> list[dict]:
+def list_jobs(engine: Engine, ids: set[int] | None = None) -> list[dict]:
     query = (
         sa.select(
             jobs.c.id, jobs.c.status, jobs.c.submitted_on, jobs.c.application_deadline,
             sources.c.source, sources.c.listing,
         )
         .join(sources, sources.c.job_id == jobs.c.id)
-        .order_by(jobs.c.id.desc(), sources.c.source, sources.c.row_key)
+        .order_by(
+            jobs.c.id.desc(), sa.case((sources.c.source == CAREER_OPS, 1), else_=0),
+            sources.c.source, sources.c.row_key,
+        )
     )
+    if ids is not None:
+        query = query.where(jobs.c.id.in_(ids))
     records = {}
     with engine.connect() as connection:
         for row in connection.execute(query):
@@ -197,10 +306,11 @@ def list_jobs(engine: Engine) -> list[dict]:
                     "company": row.listing["company"],
                     "location": ", ".join(
                         row.listing[key] for key in ("city", "country") if row.listing.get(key)
-                    ),
+                    ) or row.listing.get("location_details", ""),
                     "status": row.status,
                     "submitted_on": row.submitted_on,
                     "sheet_deadline": None,
+                    "source_deadline": None,
                     "application_deadline": row.application_deadline,
                     "apply_url": None,
                     "sources": set(),
@@ -208,10 +318,13 @@ def list_jobs(engine: Engine) -> list[dict]:
             job = records[row.id]
             job["sources"].add(row.source)
             deadline = sheet_deadline(row.listing.get("deadline", ""))
-            if deadline is not None and (
-                job["sheet_deadline"] is None or deadline < job["sheet_deadline"]
-            ):
-                job["sheet_deadline"] = deadline
+            if deadline is not None:
+                deadline_keys = ("source_deadline",)
+                if row.source in TABS.values():
+                    deadline_keys += ("sheet_deadline",)
+                for key in deadline_keys:
+                    if job[key] is None or deadline < job[key]:
+                        job[key] = deadline
             if not job["apply_url"]:
                 # Imported URLs are validated first. Use the original URL for navigation.
                 job["apply_url"] = row.listing.get("apply_url")

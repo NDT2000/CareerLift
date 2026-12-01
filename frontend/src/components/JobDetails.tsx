@@ -20,6 +20,7 @@ export default function JobDetails({ job, onClose, onSaved }: Props) {
   const [submittedOn, setSubmittedOn] = useState(localDate);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const sourceDeadline = job.source_deadline ?? job.sheet_deadline;
   const path = `/api/jobs/${job.id}/application`;
 
   useEffect(() => {
@@ -113,8 +114,8 @@ export default function JobDetails({ job, onClose, onSaved }: Props) {
                 <span>Application deadline</span>
                 <input type="date" value={deadline} onChange={(event) => setDeadline(event.target.value)} />
               </label>
-              {job.sheet_deadline && (
-                <p className="application-date">Google Sheets deadline: {shortDate(job.sheet_deadline)}</p>
+              {sourceDeadline && (
+                <p className="application-date">Discovered deadline: {shortDate(sourceDeadline)}</p>
               )}
               <label>
                 <span>Notes</span>
