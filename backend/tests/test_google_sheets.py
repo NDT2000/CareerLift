@@ -1,12 +1,14 @@
 import json
+import sys
 from unittest.mock import MagicMock
 
+import pytest
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 
-from app import google_sheets
+from app import connect_google, google_sheets
 from app.config import CHECKOUT, Settings
 from app.db import database_engine
 from app.jobs import TABS, jobs, sources
@@ -113,3 +115,67 @@ def test_sync_reads_both_tabs_and_rejects_invalid_headers_before_import(tmp_path
             assert repeated.json() == updated
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("status", "error_code", "expected"),
+    [
+        (403, {"details": [{"reason": "SERVICE_DISABLED"}]}, "Enable the Google Sheets API"),
+        (403, {"errors": [{"reason": "accessNotConfigured"}]}, "Enable the Google Sheets API"),
+        (403, {"details": [{"reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}, "read-only access is missing"),
+        (403, {}, "Google denied access to Job Search (403)"),
+        (404, {}, "Check the spreadsheet ID"),
+        (400, {}, "Check that Job Search is a Google Sheets file"),
+    ],
+)
+def test_sync_explains_google_failures_without_exposing_provider_details(
+    tmp_path, monkeypatch, status, error_code, expected,
+):
+    settings = Settings(database_path=tmp_path / "jobs.sqlite3", google_spreadsheet_id="example_id")
+    monkeypatch.setattr(google_sheets.keyring, "get_password", lambda *_: json.dumps({
+        "refresh_token": "fixture", "client_id": "fixture", "client_secret": "fixture",
+    }))
+    transport = MagicMock()
+    monkeypatch.setattr(google_sheets, "AuthorizedSession", transport)
+    session = transport.return_value.__enter__.return_value
+    response = session.get.return_value.__enter__.return_value
+    response.status_code = status
+    response.iter_content.return_value = [
+        json.dumps({"error": {"message": "private provider details", **error_code}}).encode()
+    ]
+
+    with TestClient(create_app(settings), base_url=ORIGIN) as client:
+        result = client.post("/api/google-sheets/sync", headers={"Origin": ORIGIN})
+    assert result.status_code == 502
+    assert expected in result.json()["detail"]
+    assert "private provider details" not in result.text
+    assert not settings.database_path.exists()
+
+
+def test_connect_checks_access_after_saving_authorization(tmp_path, monkeypatch, capsys):
+    client_json = tmp_path / "client.json"
+    client_json.write_text(json.dumps({"installed": {
+        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }}))
+    monkeypatch.setenv("CAREERLIFT_GOOGLE_SPREADSHEET_ID", "example_id")
+    monkeypatch.setattr(sys, "argv", ["connect_google", str(client_json)])
+    flow = MagicMock()
+    monkeypatch.setattr(connect_google.InstalledAppFlow, "from_client_config", lambda *_, **__: flow)
+    monkeypatch.setattr(connect_google.keyring, "get_password", lambda *_: None)
+    save = MagicMock()
+    monkeypatch.setattr(connect_google.keyring, "set_password", save)
+
+    def denied(spreadsheet_id, credentials):
+        save.assert_called_once()
+        assert spreadsheet_id == "example_id"
+        assert credentials is flow.run_local_server.return_value
+        raise google_sheets.SheetsError("Enable the Google Sheets API.")
+
+    monkeypatch.setattr(connect_google, "fetch_tabs", denied)
+    with pytest.raises(SystemExit) as error:
+        connect_google.main()
+    assert error.value.code == 2
+    output = capsys.readouterr()
+    assert "Authorization saved. Enable the Google Sheets API." in output.err
+    assert "Google Sheets connected." not in output.out

@@ -46,9 +46,15 @@ A deadline entered in CareerLift takes precedence over spreadsheet dates. For au
 
    In PowerShell, set the variable with `$env:CAREERLIFT_GOOGLE_SPREADSHEET_ID = "YOUR_SPREADSHEET_ID"` instead.
 
-3. Approve read-only access in the browser. CareerLift uses the OS credential store for the saved authorization. Start or restart `python -m app` from the same shell, open **Job Search**, and click **Sync Sheets**.
+3. Approve read-only access in the browser. CareerLift saves the authorization in the OS credential store and verifies that Google can read both tabs. Start or restart `python -m app` from the same shell, open **Job Search**, and click **Sync Sheets**.
 
 The app requests the read-only Google Sheets scope and reads only the configured spreadsheet's `Claude daily job search` and `ChatGPT daily job search` tabs. Each click fetches current rows and displays a summary for both tabs. Application status and notes stay local. A Google OAuth app in Testing mode can issue refresh tokens that expire after seven days. If consent expires or is revoked, rerun the connection command.
+
+### When Google consent succeeds but sync fails
+
+- **Enable the Google Sheets API.** In Google Cloud, select the project that owns the Desktop OAuth client and enable **Google Sheets API** under **APIs & Services**. Once it shows as enabled, retry **Sync Sheets**.
+- **Check the spreadsheet ID and account.** Use the part of the Job Search URL between `/spreadsheets/d/` and `/edit`, and confirm you can open the sheet with the same Google account you used to authorize CareerLift. If you correct the ID, set it in your launch terminal, run `app.connect_google` for that ID, and restart CareerLift.
+- **Check that both tabs are in a native Google Sheets file.** If Job Search is an uploaded Excel workbook opened in Sheets, save a Google Sheets copy and use its ID. The tab names must match the names above.
 
 ## Discover jobs with Career Ops
 
