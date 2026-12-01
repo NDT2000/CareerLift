@@ -1,21 +1,16 @@
 import { useEffect, useState } from "react";
 import { Alert, CircularProgress } from "@mui/material";
+import JobDetails from "./JobDetails";
+import {
+  applicationStatuses, deadlineFor, shortDate, statusLabel, summarizeJobs,
+  type Application, type Job,
+} from "./application";
 import "./job-board.css";
 
 type TabReport = {
   added: number;
   matched: number;
   errors: { row: number; error: string }[];
-};
-
-type Job = {
-  id: number;
-  title: string;
-  company: string;
-  location: string;
-  status: string;
-  apply_url: string | null;
-  sources: string[];
 };
 
 async function loadJobs(signal?: AbortSignal): Promise<Job[]> {
@@ -36,6 +31,22 @@ export default function JobBoard() {
   const [source, setSource] = useState("");
   const [status, setStatus] = useState("");
   const [sort, setSort] = useState("newest");
+  const [selected, setSelected] = useState<Job | null>(null);
+  const [saved, setSaved] = useState("");
+  const [showAllReady, setShowAllReady] = useState(false);
+  const overview = summarizeJobs(jobs ?? []);
+  const nextJobs = showAllReady ? overview.upNext : overview.upNext.slice(0, 5);
+
+  function saveApplication(application: Application) {
+    setJobs((items) => items?.map((job) => job.id === selected?.id ? {
+      ...job,
+      status: application.status,
+      submitted_on: application.submitted_on,
+      application_deadline: application.application_deadline,
+    } : job) ?? null);
+    setSelected(null);
+    setSaved("Application saved.");
+  }
   const query = search.trim().toLowerCase();
   const visibleJobs = (jobs ?? []).filter((job) =>
     [job.title, job.company, job.location].some((field) => field.toLowerCase().includes(query))
@@ -44,7 +55,7 @@ export default function JobBoard() {
   );
   if (sort === "title") visibleJobs.sort((a, b) => a.title.localeCompare(b.title));
   const sourceOptions = [...new Set(jobs?.flatMap((job) => job.sources) ?? [])].sort();
-  const statusOptions = [...new Set(jobs?.map((job) => job.status) ?? [])].sort();
+  const statusOptions = [...new Set([...applicationStatuses, ...(jobs?.map((job) => job.status) ?? [])])];
 
   async function syncNow() {
     setSyncing(true);
@@ -79,8 +90,8 @@ export default function JobBoard() {
     <div className="job-board">
       <section className="board-hero" aria-labelledby="board-title">
         <div>
-          <h1 id="board-title">Job board</h1>
-          <p>Find and review the opportunities saved in your Job Search sheets.</p>
+          <h1 id="board-title">Job Search</h1>
+          <p>Review openings and keep your applications moving.</p>
         </div>
         {jobs && (
           <section className="board-sync" aria-labelledby="sync-title">
@@ -90,7 +101,7 @@ export default function JobBoard() {
             </div>
             <button type="button" onClick={syncNow} disabled={syncing} className="board-sync-button">
               <span aria-hidden="true" className={syncing ? "board-syncing" : ""}>↻</span>
-              {syncing ? "Syncing…" : "Sync now"}
+              {syncing ? "Syncing…" : "Sync Sheets"}
             </button>
           </section>
         )}
@@ -114,6 +125,8 @@ export default function JobBoard() {
         </div>
       )}
 
+      {saved && <Alert severity="success" onClose={() => setSaved("")}>{saved}</Alert>}
+
       {!jobs && !loadError && <CircularProgress size={24} aria-label="Loading jobs" />}
       {loadError && (
         <Alert severity="error">
@@ -123,15 +136,50 @@ export default function JobBoard() {
 
       {jobs && (
         <>
-          <dl className="board-stats">
-            <div><dt>Saved jobs</dt><dd>{jobs.length}</dd></div>
-            <div><dt>Companies</dt><dd>{new Set(jobs.map((job) => job.company.toLowerCase())).size}</dd></div>
-            <div><dt>Found by both sources</dt><dd>{jobs.filter((job) => job.sources.length > 1).length}</dd></div>
-          </dl>
+          <section className="board-overview" aria-labelledby="overview-title">
+            <h2 id="overview-title">Application overview</h2>
+            <dl className="board-stats">
+              <div><dt>Submitted this week</dt><dd>{overview.submitted}</dd></div>
+              <div><dt>Applications in progress</dt><dd>{overview.active}</dd></div>
+              <div><dt>Deadlines in the next 7 days</dt><dd>{overview.dueSoon}</dd></div>
+            </dl>
+          </section>
+
+          <section className="board-results board-queue" aria-labelledby="up-next">
+            <div className="board-section-title">
+              <h2 id="up-next">Up next</h2>
+              {overview.upNext.length > 0 && <span>{overview.upNext.length} ready to apply</span>}
+            </div>
+            {overview.upNext.length ? (
+              <ul id="ready-jobs">
+                {nextJobs.map(({ job, deadline }) => (
+                  <li key={job.id}>
+                    <div>
+                      <button className="board-job-title" type="button" disabled={syncing}
+                        onClick={() => setSelected(job)}>{job.title}</button>
+                      <span className="board-queue-company">{job.company}</span>
+                    </div>
+                    <span className="board-queue-date">
+                      {deadline ? `Due ${shortDate(deadline)}` : "No deadline"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>Set a job to Ready to apply to add it here.</p>
+            )}
+            {overview.upNext.length > 5 && (
+              <button className="board-job-title board-queue-toggle" type="button"
+                aria-expanded={showAllReady} aria-controls="ready-jobs"
+                onClick={() => setShowAllReady((open) => !open)}>
+                {showAllReady ? "Show fewer jobs" : `Show all ${overview.upNext.length} ready jobs`}
+              </button>
+            )}
+          </section>
 
           <section className="board-results" aria-labelledby="saved-jobs">
             <div className="board-section-title">
-              <h2 id="saved-jobs">Saved opportunities</h2>
+              <h2 id="saved-jobs">Job board</h2>
               <span aria-live="polite">{visibleJobs.length} of {jobs.length} jobs</span>
             </div>
             <div className="board-controls">
@@ -151,7 +199,7 @@ export default function JobBoard() {
                 <span>Status</span>
                 <select value={status} onChange={(event) => setStatus(event.target.value)}>
                   <option value="">All statuses</option>
-                  {statusOptions.map((option) => <option key={option}>{option}</option>)}
+                  {statusOptions.map((option) => <option value={option} key={option}>{statusLabel(option)}</option>)}
                 </select>
               </label>
               <label>
@@ -173,26 +221,38 @@ export default function JobBoard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleJobs.map((job) => (
-                      <tr key={job.id}>
-                        <th scope="row"><h3>{job.title}</h3><span>{job.company}</span></th>
-                        <td>{job.location || "—"}</td>
-                        <td>
-                          <div className="board-tags">
-                            {job.sources.map((item) => (
-                              <span key={item} className="board-tag" data-source={item}>{item}</span>
-                            ))}
-                          </div>
-                        </td>
-                        <td><span className="board-tag board-status">{job.status}</span></td>
-                        <td>{job.apply_url ? (
-                          <a className="board-posting" href={job.apply_url} target="_blank"
-                            rel="noopener noreferrer" aria-label={`Open posting for ${job.title}`}>
-                            Open <span aria-hidden="true">↗</span>
-                          </a>
-                        ) : "—"}</td>
-                      </tr>
-                    ))}
+                    {visibleJobs.map((job) => {
+                      const deadline = deadlineFor(job);
+                      return (
+                        <tr key={job.id}>
+                          <th scope="row">
+                            <h3><button className="board-job-title" type="button" disabled={syncing}
+                              onClick={() => setSelected(job)}>{job.title}</button></h3>
+                            <span>{job.company}</span>
+                          </th>
+                          <td>{job.location || "—"}</td>
+                          <td>
+                            <div className="board-tags">
+                              {job.sources.map((item) => (
+                                <span key={item} className="board-tag" data-source={item}>{item}</span>
+                              ))}
+                            </div>
+                          </td>
+                          <td>
+                            <span className="board-tag board-status">{statusLabel(job.status)}</span>
+                            {deadline && (
+                              <div className="board-table-deadline">Due {shortDate(deadline)}</div>
+                            )}
+                          </td>
+                          <td>{job.apply_url ? (
+                            <a className="board-posting" href={job.apply_url} target="_blank"
+                              rel="noopener noreferrer" aria-label={`Open posting for ${job.title}`}>
+                              Open <span aria-hidden="true">↗</span>
+                            </a>
+                          ) : "—"}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -201,7 +261,7 @@ export default function JobBoard() {
                 <h3>{jobs.length ? "No matching jobs" : "No jobs yet"}</h3>
                 <p>{jobs.length
                   ? "Try a different search or clear your filters."
-                  : "Connect Job Search and use Sync now to import your first listings."}</p>
+                  : "Connect Job Search and use Sync Sheets to import your first listings."}</p>
                 {jobs.length > 0 && (
                   <button type="button" onClick={() => { setSearch(""); setSource(""); setStatus(""); }}>
                     Clear filters
@@ -211,6 +271,10 @@ export default function JobBoard() {
             )}
           </section>
         </>
+      )}
+      {selected && (
+        <JobDetails key={selected.id} job={selected} onClose={() => setSelected(null)}
+          onSaved={saveApplication} />
       )}
     </div>
   );

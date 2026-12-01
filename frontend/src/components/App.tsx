@@ -3,7 +3,7 @@ import JobBoard from "./JobBoard";
 import WorkspaceHome from "./WorkspaceHome";
 
 export default function App() {
-  const onBoard = window.location.pathname === "/jobs";
+  const onBoard = window.location.pathname !== "/home";
 
   return (
     <>
@@ -15,8 +15,8 @@ export default function App() {
               CareerLift
             </Typography>
             <Stack component="nav" aria-label="Main navigation" direction="row" spacing={1}>
-              <Button href="/" aria-current={onBoard ? undefined : "page"}>Home</Button>
-              <Button href="/jobs" variant={onBoard ? "contained" : "text"} aria-current={onBoard ? "page" : undefined} sx={onBoard ? { bgcolor: "#163d36", textTransform: "none" } : undefined}>Job board</Button>
+              <Button href="/home" aria-current={onBoard ? undefined : "page"}>Workspaces</Button>
+              <Button href="/" variant={onBoard ? "contained" : "text"} aria-current={onBoard ? "page" : undefined} sx={onBoard ? { bgcolor: "#163d36", textTransform: "none" } : undefined}>Job Search</Button>
             </Stack>
           </Stack>
         </Container>

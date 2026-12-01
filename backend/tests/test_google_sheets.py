@@ -13,7 +13,7 @@ from app.jobs import TABS, jobs, sources
 from app.main import create_app
 
 ORIGIN = "http://127.0.0.1:8000"
-HEADERS = ["job_id", "role_title", "company", "apply_url"]
+HEADERS = ["job_id", "role_title", "company", "apply_url", "deadline"]
 
 
 def test_sync_requires_same_origin_and_local_setup(tmp_path):
@@ -41,11 +41,13 @@ def test_sync_reads_both_tabs_and_rejects_invalid_headers_before_import(tmp_path
     response = session.get.return_value.__enter__.return_value
     response.status_code = 200
     url = "https://jobs.example/posting/42"
-    claude = [HEADERS, ["claude-1", "Engineer", "Example", url]]
-    chatgpt = [HEADERS, ["chatgpt-9", "Engineer", "Example", url]]
+    claude = [HEADERS, ["claude-1", "Engineer", "Example", url, "2026-12-07"]]
+    chatgpt = [HEADERS, ["chatgpt-9", "Engineer", "Example", url, "2026-12-08"]]
+    valid_tabs = json.dumps({"valueRanges": [{"values": claude}, {"values": chatgpt}]}).encode()
     response.iter_content.side_effect = [
         [json.dumps({"valueRanges": [{"values": claude}, {"values": [["bad header"]]}]}).encode()],
-        [json.dumps({"valueRanges": [{"values": claude}, {"values": chatgpt}]}).encode()],
+        [valid_tabs],
+        [valid_tabs],
     ]
     engine = database_engine(db_path)
     try:
@@ -69,8 +71,45 @@ def test_sync_reads_both_tabs_and_rejects_invalid_headers_before_import(tmp_path
             assert board[0]["title"] == "Engineer"
             assert board[0]["apply_url"] == url
             assert board[0]["sources"] == ["ChatGPT", "Claude"]
+            assert board[0]["sheet_deadline"] == "2026-12-07"
+            application_url = f"/api/jobs/{board[0]['id']}/application"
+            assert client.put(application_url, json={"status": "Applied", "notes": "Sent"}).status_code == 403
+            change = client.put(
+                application_url,
+                headers={"Origin": ORIGIN},
+                json={
+                    "status": "Applied", "notes": "Sent", "submitted_on": "2026-11-28",
+                    "application_deadline": "2026-12-09",
+                },
+            )
+            assert change.status_code == 200
+            repeater = client.post(path, headers={"Origin": ORIGIN})
+            assert repeater.status_code == 200
+            assert repeater.json()[first]["matched"] == repeater.json()[second]["matched"] == 1
+            assert client.get(application_url).json() == change.json()
             with engine.connect() as connection:
                 assert connection.scalar(sa.select(sa.func.count()).select_from(jobs)) == 1
                 assert set(connection.scalars(sa.select(sources.c.source))) == {"Claude", "ChatGPT"}
+        with TestClient(create_app(settings), base_url=ORIGIN) as restarted:
+            application = restarted.get(application_url).json()
+            assert application["status"] == "Applied"
+            assert application["notes"] == "Sent"
+            assert application["submitted_on"] == "2026-11-28"
+            assert application["application_deadline"] == "2026-12-09"
+            updated = restarted.put(
+                application_url,
+                headers={"Origin": ORIGIN},
+                json={"status": "Interviewing", "notes": "Screen booked"},
+            ).json()
+            assert updated["submitted_on"] == "2026-11-28"
+            assert [(entry["previous_status"], entry["status"]) for entry in updated["history"]] == [
+                ("Applied", "Interviewing"), ("New", "Applied"),
+            ]
+            repeated = restarted.put(
+                application_url,
+                headers={"Origin": ORIGIN},
+                json={"status": "Interviewing", "notes": "Screen booked"},
+            )
+            assert repeated.json() == updated
     finally:
         engine.dispose()

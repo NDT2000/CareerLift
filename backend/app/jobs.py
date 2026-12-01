@@ -1,6 +1,7 @@
 """Normalize tabular Google Sheets values and store listings with their provenance."""
 
 from dataclasses import dataclass
+from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import sqlalchemy as sa
@@ -22,6 +23,8 @@ jobs = sa.Table(
     sa.Column("id", sa.Integer, primary_key=True),
     sa.Column("status", sa.Text, nullable=False, server_default="New"),
     sa.Column("notes", sa.Text, nullable=False, server_default=""),
+    sa.Column("submitted_on", sa.Date),
+    sa.Column("application_deadline", sa.Date),
 )
 sources = sa.Table(
     "job_sources", metadata,
@@ -177,7 +180,10 @@ def store_listings(connection: Connection, listings: list[tuple[int, Listing]], 
 
 def list_jobs(engine: Engine) -> list[dict]:
     query = (
-        sa.select(jobs.c.id, jobs.c.status, sources.c.source, sources.c.listing)
+        sa.select(
+            jobs.c.id, jobs.c.status, jobs.c.submitted_on, jobs.c.application_deadline,
+            sources.c.source, sources.c.listing,
+        )
         .join(sources, sources.c.job_id == jobs.c.id)
         .order_by(jobs.c.id.desc(), sources.c.source, sources.c.row_key)
     )
@@ -193,12 +199,29 @@ def list_jobs(engine: Engine) -> list[dict]:
                         row.listing[key] for key in ("city", "country") if row.listing.get(key)
                     ),
                     "status": row.status,
+                    "submitted_on": row.submitted_on,
+                    "sheet_deadline": None,
+                    "application_deadline": row.application_deadline,
                     "apply_url": None,
                     "sources": set(),
                 }
             job = records[row.id]
             job["sources"].add(row.source)
+            deadline = sheet_deadline(row.listing.get("deadline", ""))
+            if deadline is not None and (
+                job["sheet_deadline"] is None or deadline < job["sheet_deadline"]
+            ):
+                job["sheet_deadline"] = deadline
             if not job["apply_url"]:
                 # Imported URLs are validated first. Use the original URL for navigation.
                 job["apply_url"] = row.listing.get("apply_url")
     return [{**job, "sources": sorted(job["sources"])} for job in records.values()]
+
+
+def sheet_deadline(value: str) -> date | None:
+    """Read unambiguous YYYY-MM-DD dates from formatted sheet cells."""
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.isoformat() == value else None

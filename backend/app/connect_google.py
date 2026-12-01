@@ -54,7 +54,7 @@ def main() -> None:
         keyring.set_password(KEYRING_SERVICE, spreadsheet_id, credentials.to_json())
     except (KeyringError, OAuth2Error, OSError, AttributeError, RequestException, ValueError):
         parser.error("Google authorization could not be saved. Check browser consent and the OS credential store.")
-    print("Google Sheets connected. Start CareerLift and select Sync now.")
+    print("Google Sheets connected. Start CareerLift and select Sync Sheets.")
 
 
 if __name__ == "__main__":

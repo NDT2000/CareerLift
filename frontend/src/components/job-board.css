@@ -164,8 +164,8 @@
 }
 .board-tag[data-source="Claude"] { background: #f8ebdc; color: #75431d; }
 .board-status { background: #ecf0f6; color: #344962; }
-.board-posting { color: var(--accent); font-weight: 700; white-space: nowrap; }
-.board-posting:hover { color: var(--ink); }
+.board-posting { color: var(--accent, #17624f); font-weight: 700; white-space: nowrap; }
+.board-posting:hover { color: var(--ink, #172c27); }
 
 .board-empty { border-top: 1px solid var(--line); text-align: center; padding: 2.25rem 1rem; }
 .board-empty h3 { margin: 0; font-size: 1.1rem; }
@@ -177,3 +177,104 @@
 @media (max-width: 420px) {
   .board-controls { grid-template-columns: 1fr; }
 }
+
+.board-overview h2 {
+  margin: 0 0 .65rem;
+  font-size: 1.25rem;
+  letter-spacing: -.025em;
+}
+
+.board-overview .board-stats > div {
+  border-top: 3px solid #86ac9e;
+}
+
+.board-queue p {
+  margin: 0;
+  padding: 0 1.25rem 1.15rem;
+  color: var(--muted);
+}
+
+.board-queue ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.board-queue li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem 1rem;
+  padding: .7rem 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.board-queue-company { display: block; }
+.board-queue-company, .board-queue-date, .board-table-deadline {
+  color: var(--muted);
+  font-size: .85rem;
+}
+
+.board-table-deadline { margin-top: .35rem; }
+
+.board-job-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #17624f;
+  text-align: left;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.board-job-title:hover { text-decoration: underline; }
+.board-job-title:disabled { cursor: wait; }
+.board-queue-toggle { margin: .7rem 1.25rem; }
+
+.application-subtitle {
+  display: block;
+  color: #4b635b;
+  font-size: .88rem;
+}
+
+.application-links { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+
+.application-form fieldset {
+  display: grid;
+  gap: .8rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.application-form label { display: grid; gap: .3rem; color: #283e37; font-weight: 650; }
+
+.application-form :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: .55rem .7rem;
+  border: 1px solid #b8cbc3;
+  border-radius: .5rem;
+  background-color: #fbfdfc;
+  color: #172c27;
+  font: inherit;
+  font-weight: 400;
+}
+
+.application-form textarea { resize: vertical; }
+.application-date { margin: -.35rem 0 0; font-size: .85rem; color: #4b635b; }
+.application-history h3 { margin: 1.25rem 0 .5rem; font-size: 1rem; }
+.application-history ol { margin: 0; padding: 0; list-style: none; }
+.application-history li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .4rem;
+  padding: .45rem 0;
+  border-top: 1px solid #dce6e1;
+  font-size: .86rem;
+}
+.application-history time { color: #4b635b; }

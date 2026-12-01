@@ -8,6 +8,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import FileResponse
 from starlette.staticfiles import StaticFiles
 
+from app.applications import ApplicationInput, get_application, update_application
 from app.config import CHECKOUT, Settings
 from app.db import database_engine
 from app.google_sheets import SheetsError, sync_google_sheets
@@ -84,6 +85,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return list_jobs(engine)
         except SQLAlchemyError:
             raise HTTPException(status_code=503, detail="Check local database migrations.") from None
+
+    @app.get("/api/jobs/{job_id}/application")
+    def application_detail(job_id: int):
+        try:
+            application = get_application(engine, job_id)
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Could not load the application.") from None
+        if application is None:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        return application
+
+    @app.put("/api/jobs/{job_id}/application")
+    def save_application(job_id: int, payload: ApplicationInput):
+        try:
+            application = update_application(engine, job_id, payload)
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Could not save the application.") from None
+        if application is None:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        return application
 
     frontend = CHECKOUT / "frontend" / "build"
     if (frontend / "index.html").is_file():

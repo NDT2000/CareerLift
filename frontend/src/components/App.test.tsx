@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import App from "./App";
+import { localDate } from "./application";
 
 const originalFetch = globalThis.fetch;
 
@@ -17,7 +18,7 @@ test("opens the job board when the local database is ready", async () => {
   });
   render(<App />);
 
-  expect(screen.getByRole("heading", { name: "Job board" })).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Job Search" })).toBeInTheDocument();
   expect(await screen.findByRole("heading", { name: "Job Search sync" })).toBeInTheDocument();
   expect(globalThis.fetch).toHaveBeenCalledWith("/api/jobs", expect.any(Object));
 });
@@ -52,7 +53,7 @@ test("syncs both tabs and shows the import report", async () => {
     });
   render(<App />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "Sync now" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sync Sheets" }));
   expect(await screen.findByRole("status")).toHaveTextContent("1 added, 0 matched, 0 rejected");
   expect(screen.getByRole("status")).toHaveTextContent("0 added, 1 matched, 1 rejected");
   expect(globalThis.fetch).toHaveBeenCalledWith("/api/google-sheets/sync", { method: "POST" });
@@ -60,6 +61,7 @@ test("syncs both tabs and shows the import report", async () => {
 });
 
 test("opens the workspace home and creates a workspace", async () => {
+  window.history.replaceState(null, "", "/home");
   globalThis.fetch = vi.fn()
     .mockResolvedValueOnce({ ok: true, json: async () => [] })
     .mockResolvedValueOnce({
@@ -67,7 +69,7 @@ test("opens the workspace home and creates a workspace", async () => {
     });
   render(<App />);
   expect(screen.getByRole("heading", { name: "Your workspaces" })).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Job board" })).toHaveAttribute("href", "/jobs");
+  expect(screen.getByRole("link", { name: "Job Search" })).toHaveAttribute("href", "/");
   fireEvent.change(await screen.findByRole("textbox", { name: /workspace name/i }), {
     target: { value: "Backend roles" },
   });
@@ -108,4 +110,48 @@ test("finds jobs by location and filters by source", async () => {
   expect(screen.getByRole("heading", { name: "No matching jobs" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(screen.getByRole("heading", { name: "Data Engineer" })).toBeInTheDocument();
+});
+
+test("marks an Up next job Applied and updates the overview", async () => {
+  const today = localDate();
+  const job = {
+    id: 7, title: "Platform Engineer", company: "Example", location: "Remote",
+    status: "Resume Ready", apply_url: "https://jobs.example/7", sources: ["Claude"],
+    submitted_on: null, sheet_deadline: today, application_deadline: null,
+  };
+  const tracking = {
+    status: "Resume Ready", notes: "", submitted_on: null, application_deadline: null, history: [],
+  };
+  globalThis.fetch = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => [job] })
+    .mockResolvedValueOnce({ ok: true, json: async () => tracking })
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ ...tracking, status: "Applied", notes: "Sent", submitted_on: today }),
+    });
+  render(<App />);
+
+  const queue = await screen.findByRole("region", { name: "Up next" });
+  fireEvent.click(within(queue).getByRole("button", { name: "Platform Engineer" }));
+  const panel = await screen.findByRole("dialog", { name: /platform engineer/i });
+  fireEvent.change(await within(panel).findByLabelText("Application status"), {
+    target: { value: "Applied" },
+  });
+  expect(within(panel).getByLabelText("Submission date")).toHaveValue(today);
+  fireEvent.change(within(panel).getByLabelText("Notes"), { target: { value: "Sent" } });
+  fireEvent.click(within(panel).getByRole("button", { name: "Save changes" }));
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(within(queue).queryByRole("button", { name: "Platform Engineer" })).not.toBeInTheDocument();
+  const overview = screen.getByRole("region", { name: "Application overview" });
+  expect(within(overview).getByText("Submitted this week").nextElementSibling).toHaveTextContent("1");
+  expect(within(overview).getByText("Applications in progress").nextElementSibling).toHaveTextContent("1");
+  expect(within(screen.getByRole("table")).getByText("Applied")).toBeInTheDocument();
+  expect(globalThis.fetch).toHaveBeenLastCalledWith("/api/jobs/7/application", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      status: "Applied", notes: "Sent", application_deadline: null, submitted_on: today,
+    }),
+  });
 });

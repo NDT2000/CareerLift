@@ -1,6 +1,6 @@
 # CareerLift
 
-CareerLift is a local-first career workspace with a separate job board. Home lets you create and view personal workspaces. The Job board at `/jobs` shows deduplicated listings saved in SQLite. Search by role, company, or location, filter by source or status, and sort by recently added or role title. **Sync now** reads both Job Search tabs and reports added, matched, and rejected rows.
+CareerLift is a local-first application tracker. The main **Job Search** page combines application counts, a prioritized **Up next** queue, and a searchable job board. **Sync Sheets** reads the Claude and ChatGPT tabs of your Job Search spreadsheet and reports added, matched, and rejected rows.
 
 React, TypeScript, and Material UI power the frontend, which builds with Vite. FastAPI serves the UI and API from one loopback address. SQLAlchemy connects to SQLite, and Alembic manages database migrations. SQLite lives outside the checkout. The app runs locally without sign-in, Docker, cloud credentials, or AI services.
 
@@ -24,7 +24,15 @@ python -m alembic upgrade head
 python -m app
 ```
 
-Open `http://127.0.0.1:8000/jobs` on the same machine for the job board. The workspace home is at `/`. The board can show previously saved jobs before you connect Google.
+Open `http://127.0.0.1:8000` on the same machine. Existing `/jobs` links also open Job Search. Select **Workspaces** to create or view personal workspaces at `/home`.
+
+## Track applications
+
+1. Select a job title and set its status to **Ready to apply**. Add a deadline and notes as needed, then save. The job appears in **Up next**, with the earliest known deadline first. Past-due jobs remain available on the board.
+2. Once you submit the application, open the job from **Up next** and set it to **Applied**. Confirm the submission date and save. The overview counts the application by its first submission date, even as its status changes later.
+3. Reopen the same job to see its status history or update your notes. This week's count starts on Monday in your browser's local time. **In progress** includes Applied, Interviewing, and Offer.
+
+A deadline entered in CareerLift takes precedence over spreadsheet dates. For automatic deadline reminders, format the sheet's `deadline` column as `YYYY-MM-DD`. CareerLift uses the earliest recognized date across the job's source rows. Your status, submission date, deadline override, and notes stay in SQLite during syncs.
 
 ## Connect Job Search
 
@@ -38,7 +46,7 @@ Open `http://127.0.0.1:8000/jobs` on the same machine for the job board. The wor
 
    In PowerShell, set the variable with `$env:CAREERLIFT_GOOGLE_SPREADSHEET_ID = "YOUR_SPREADSHEET_ID"` instead.
 
-3. Approve read-only access in the browser. CareerLift uses the OS credential store for the saved authorization. Start or restart `python -m app` from the same shell, select **Job board** in the navigation, and click **Sync now**.
+3. Approve read-only access in the browser. CareerLift uses the OS credential store for the saved authorization. Start or restart `python -m app` from the same shell, open **Job Search**, and click **Sync Sheets**.
 
 The app requests the read-only Google Sheets scope and reads only the configured spreadsheet's `Claude daily job search` and `ChatGPT daily job search` tabs. Each click fetches current rows and displays a summary for both tabs. Application status and notes stay local. A Google OAuth app in Testing mode can issue refresh tokens that expire after seven days. If consent expires or is revoked, rerun the connection command.
 
