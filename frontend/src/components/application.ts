@@ -24,6 +24,9 @@ export type Job = Tracking & {
 
 export type Application = Tracking & {
   notes: string;
+  referral_name?: string;
+  sheet_push_pending?: boolean;
+  sheet_message?: string;
   history: { id: number; previous_status: string; status: string; changed_at: string }[];
 };
 

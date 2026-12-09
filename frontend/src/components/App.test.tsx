@@ -7,11 +7,15 @@ const originalFetch = globalThis.fetch;
 
 function mockEmptyMatchReviews() {
   const mockedFetch = globalThis.fetch;
-  globalThis.fetch = vi.fn((request, init) =>
-    request === "/api/job-matches"
-      ? Promise.resolve({ ok: true, json: async () => [] } as Response)
-      : mockedFetch(request, init),
-  );
+  globalThis.fetch = vi.fn((request, init) => {
+    if (request === "/api/job-matches") {
+      return Promise.resolve({ ok: true, json: async () => [] } as Response);
+    }
+    if (request === "/api/google-sheets/daily-sync") {
+      return Promise.resolve({ ok: true, json: async () => ({ ran: false, last_sync: null }) } as Response);
+    }
+    return mockedFetch(request, init);
+  });
 }
 
 afterEach(() => {
@@ -178,7 +182,7 @@ test("marks an Up next job Applied and updates the overview", async () => {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      status: "Applied", notes: "Sent", application_deadline: null, submitted_on: today,
+      status: "Applied", notes: "Sent", application_deadline: null, referral_name: "", submitted_on: today,
     }),
   });
 });

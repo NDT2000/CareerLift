@@ -50,7 +50,7 @@ def main() -> None:
             prompt="consent",
         )
         if not credentials.refresh_token or not credentials.has_scopes([SCOPE]):
-            parser.error("Google did not grant renewable read-only access.")
+            parser.error("Google did not grant renewable access to read and update Job Search.")
         keyring.set_password(KEYRING_SERVICE, spreadsheet_id, credentials.to_json())
     except (KeyringError, OAuth2Error, OSError, AttributeError, RequestException, ValueError):
         parser.error("Google authorization could not be saved. Check browser consent and the OS credential store.")

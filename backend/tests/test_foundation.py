@@ -32,7 +32,7 @@ def test_startup_after_repeatable_migration(settings):
         assert client.get("/api/health").json() == {"status": "ok"}
         with sqlite3.connect(settings.database_path) as connection:
             assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [
-                ("0005",)
+                ("0006",)
             ]
 
 
@@ -95,6 +95,7 @@ def test_application_migration_preserves_a_legacy_job(settings):
         assert client.get("/api/jobs/1/application").json() == {
             "id": 1, "status": "Shortlisted", "notes": "Existing note",
             "submitted_on": None, "application_deadline": None, "history": [],
+            "referral_name": "", "tracking_updated_at": None, "sheet_push_pending": False,
         }
         assert client.get("/api/jobs/2/application").status_code == 404
         assert client.put(

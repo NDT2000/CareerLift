@@ -16,6 +16,7 @@ export default function JobDetails({ job, onClose, onSaved }: Props) {
   const [application, setApplication] = useState<Application | null>(null);
   const [status, setStatus] = useState(job.status);
   const [notes, setNotes] = useState("");
+  const [referral, setReferral] = useState("");
   const [deadline, setDeadline] = useState(job.application_deadline ?? "");
   const [submittedOn, setSubmittedOn] = useState(localDate);
   const [saving, setSaving] = useState(false);
@@ -34,6 +35,7 @@ export default function JobDetails({ job, onClose, onSaved }: Props) {
         setApplication(value);
         setStatus(value.status);
         setNotes(value.notes);
+        setReferral(value.referral_name ?? "");
         setDeadline(value.application_deadline ?? "");
       } catch {
         if (!controller.signal.aborted) setError("Could not load the application. Try reopening it.");
@@ -52,7 +54,7 @@ export default function JobDetails({ job, onClose, onSaved }: Props) {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          status, notes, application_deadline: deadline || null,
+          status, notes, application_deadline: deadline || null, referral_name: referral,
           submitted_on: status === "Applied" && !application?.submitted_on ? submittedOn : null,
         }),
       });
@@ -117,6 +119,14 @@ export default function JobDetails({ job, onClose, onSaved }: Props) {
               {sourceDeadline && (
                 <p className="application-date">Discovered deadline: {shortDate(sourceDeadline)}</p>
               )}
+              <label>
+                <span>Referral name</span>
+                <input type="text" maxLength={200} value={referral} placeholder="Who referred you, if anyone"
+                  onChange={(event) => setReferral(event.target.value)} />
+              </label>
+              <p className="application-date">
+                Status, submission date, and referral are also saved to your Google Sheet. Notes stay in CareerLift.
+              </p>
               <label>
                 <span>Notes</span>
                 <textarea rows={4} maxLength={10000} value={notes}

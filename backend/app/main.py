@@ -13,7 +13,13 @@ from app.applications import ApplicationInput, get_application, update_applicati
 from app.career_ops import CareerOpsError, scan_and_import
 from app.config import CHECKOUT, Settings
 from app.db import database_engine
-from app.google_sheets import SheetsError, sync_google_sheets
+from app.google_sheets import (
+    SheetsError,
+    daily_sync_due,
+    last_sync,
+    push_job,
+    sync_google_sheets,
+)
 from app.job_matching import MatchDecision, list_match_reviews, resolve_match_review
 from app.jobs import list_jobs
 from app.workspaces import WorkspaceInput, create_workspace, list_workspaces
@@ -23,6 +29,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     engine = database_engine(settings.database_path)
     scanning = Lock()
+    sheets = Lock()
+
+    def run_sheet_sync():
+        if not sheets.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="A Google Sheets sync is already running.")
+        try:
+            return sync_google_sheets(engine, settings.google_spreadsheet_id)
+        except SheetsError as error:
+            raise HTTPException(status_code=error.status_code, detail=str(error)) from None
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Check local database migrations.") from None
+        finally:
+            sheets.release()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -62,12 +81,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/google-sheets/sync")
     def sync():
+        return run_sheet_sync()
+
+    @app.get("/api/google-sheets/status")
+    def sheet_status():
         try:
-            return sync_google_sheets(engine, settings.google_spreadsheet_id)
-        except SheetsError as error:
-            raise HTTPException(status_code=error.status_code, detail=str(error)) from None
+            previous = last_sync(engine)
         except SQLAlchemyError:
             raise HTTPException(status_code=503, detail="Check local database migrations.") from None
+        return {
+            "connected": bool(settings.google_spreadsheet_id),
+            "last_sync": previous,
+            "daily_sync_time": settings.daily_sync_time,
+        }
+
+    @app.post("/api/google-sheets/daily-sync")
+    def daily_sync():
+        """Pull once a day, on the first visit after the configured time."""
+        if not settings.google_spreadsheet_id:
+            return {"ran": False, "last_sync": None}
+        try:
+            due = daily_sync_due(engine, settings.daily_sync_time)
+        except SQLAlchemyError:
+            raise HTTPException(status_code=503, detail="Check local database migrations.") from None
+        if not due:
+            return {"ran": False, "last_sync": last_sync(engine)}
+        return {"ran": True, **run_sheet_sync()}
 
     @app.post("/api/career-ops/scan")
     def scan():
@@ -140,7 +179,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=503, detail="Could not save the application.") from None
         if application is None:
             raise HTTPException(status_code=404, detail="Job not found.")
-        return application
+        message = "Saved."
+        if application["sheet_push_pending"]:
+            with sheets:
+                message = push_job(engine, settings.google_spreadsheet_id)
+            application = get_application(engine, job_id) or application
+        return {**application, "sheet_message": message}
 
     frontend = CHECKOUT / "frontend" / "build"
     if (frontend / "index.html").is_file():

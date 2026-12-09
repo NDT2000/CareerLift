@@ -17,6 +17,18 @@ type TabReport = {
 };
 
 type ScanReport = TabReport & { incomplete_boards: number };
+type PushReport = { updated: number; missing: number; error: string | null };
+type SheetsReport = Record<string, TabReport> & { push?: PushReport; last_sync?: string };
+
+function tabReports(report: SheetsReport) {
+  return Object.entries(report).filter(([key]) => key !== "push" && key !== "last_sync") as [string, TabReport][];
+}
+
+function syncTime(value: string) {
+  return new Date(value).toLocaleString(undefined, {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+}
 type DiscoverySource = "sheets" | "career-ops";
 
 async function loadBoard(signal?: AbortSignal): Promise<{ jobs: Job[]; reviews: MatchReview[] }> {
@@ -55,7 +67,8 @@ export default function JobBoard() {
   const [discovering, setDiscovering] = useState<DiscoverySource | null>(null);
   const [resolving, setResolving] = useState(false);
   const [actionError, setActionError] = useState("");
-  const [sheetsReport, setSheetsReport] = useState<Record<string, TabReport> | null>(null);
+  const [sheetsReport, setSheetsReport] = useState<SheetsReport | null>(null);
+  const [lastSync, setLastSync] = useState<string | null>(null);
   const [scanReport, setScanReport] = useState<ScanReport | null>(null);
   const busy = discovering !== null || resolving;
 
@@ -78,7 +91,7 @@ export default function JobBoard() {
       application_deadline: application.application_deadline,
     } : job) ?? null);
     setSelected(null);
-    setSaved("Application saved.");
+    setSaved(application.sheet_message ?? "Application saved.");
   }
   const query = search.trim().toLowerCase();
   const visibleJobs = (jobs ?? []).filter((job) =>
@@ -119,8 +132,10 @@ export default function JobBoard() {
       if (!response.ok) {
         throw new Error(result.detail ?? (sheets ? "Google Sheets sync failed." : "Career Ops scan failed."));
       }
-      if (sheets) setSheetsReport(result);
-      else setScanReport(result);
+      if (sheets) {
+        setSheetsReport(result);
+        if (result.last_sync) setLastSync(result.last_sync);
+      } else setScanReport(result);
       await refreshBoard();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : "Could not load discoveries.");
@@ -165,6 +180,32 @@ export default function JobBoard() {
       },
       () => { if (!controller.signal.aborted) setLoadError(true); },
     );
+
+    // Pull the sheet once a day, on the first visit after the configured time.
+    async function dailySync() {
+      try {
+        const response = await fetch("/api/google-sheets/daily-sync", { method: "POST", signal: controller.signal });
+        const result = await response.json();
+        if (controller.signal.aborted) return;
+        if (!response.ok) {
+          setActionError(`Daily Google Sheets sync failed: ${result.detail ?? "try Sync Sheets."}`);
+          return;
+        }
+        if (result.last_sync) setLastSync(result.last_sync);
+        if (result.ran) {
+          const { ran: _ran, ...report } = result;
+          setSheetsReport(report);
+          const board = await loadBoard(controller.signal);
+          if (!controller.signal.aborted) {
+            setJobs(board.jobs);
+            setReviews(board.reviews);
+          }
+        }
+      } catch {
+        // The board still works offline; the manual Sync Sheets button reports errors.
+      }
+    }
+    void dailySync();
     return () => controller.abort();
   }, []);
 
@@ -180,7 +221,9 @@ export default function JobBoard() {
             <section className="board-sync" aria-labelledby="sync-title">
               <div>
                 <h2 id="sync-title">Job Search sync</h2>
-                <span>Google Sheets · Read-only</span>
+                <span>
+                  Google Sheets · Two-way{lastSync ? ` · Last synced ${syncTime(lastSync)}` : ""}
+                </span>
               </div>
               <button type="button" onClick={() => discover("sheets")} disabled={busy} className="board-sync-button">
                 <span aria-hidden="true" className={discovering === "sheets" ? "board-syncing" : ""}>↻</span>
@@ -204,12 +247,19 @@ export default function JobBoard() {
       {actionError && <Alert severity="error">{actionError}</Alert>}
       {(sheetsReport || scanReport) && (
         <div className="board-sync-results" role="status">
-          {Object.entries(sheetsReport ?? {}).map(([tab, result]) => (
+          {sheetsReport && tabReports(sheetsReport).map(([tab, result]) => (
             <section key={tab}>
               <h3>{tab}</h3>
               <ImportReport report={result} rowLabel="Row" />
             </section>
           ))}
+          {sheetsReport?.push && (
+            <section>
+              <h3>Updates sent to the sheet</h3>
+              <p>{sheetsReport.push.error ?? `${sheetsReport.push.updated} jobs updated`
+                + (sheetsReport.push.missing ? `, ${sheetsReport.push.missing} rows no longer in the sheet` : "")}</p>
+            </section>
+          )}
           {scanReport && (
             <section>
               <h3>Career Ops scan</h3>

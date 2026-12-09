@@ -1,8 +1,8 @@
 """Normalize tabular Google Sheets values and store listings with their provenance."""
 
 import re
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import sqlalchemy as sa
@@ -16,9 +16,16 @@ COLUMNS = set("""
     salary_min salary_max currency salary_period sponsorship language_required tech_stack
     posted_date deadline verification fit_bucket fit_notes apply_url source first_seen last_checked
     is_open status my_notes fit_score requisition_id location_details application_details
-    applied_date networking_follow_up risk_notes imported_on board_url
+    applied_date networking_follow_up risk_notes imported_on board_url referral_name last_updated
 """.split())
-LOCAL_FIELDS = {"status", "my_notes", "applied_date", "networking_follow_up"}
+LOCAL_FIELDS = {
+    "status", "my_notes", "applied_date", "networking_follow_up", "referral_name", "last_updated",
+}
+# Fields kept in sync both ways between the sheet tabs and the app.
+TRACKING_FIELDS = ("status", "applied_date", "referral_name", "last_updated")
+STATUSES = (
+    "New", "Shortlisted", "Resume Ready", "Applied", "Interviewing", "Rejected", "Offer", "Archived",
+)
 
 metadata = sa.MetaData()
 jobs = sa.Table(
@@ -28,6 +35,22 @@ jobs = sa.Table(
     sa.Column("notes", sa.Text, nullable=False, server_default=""),
     sa.Column("submitted_on", sa.Date),
     sa.Column("application_deadline", sa.Date),
+    sa.Column("referral_name", sa.Text, nullable=False, server_default=""),
+    sa.Column("tracking_updated_at", sa.Text),
+    sa.Column("sheet_push_pending", sa.Boolean, nullable=False, server_default=sa.false()),
+)
+history = sa.Table(
+    "application_history", metadata,
+    sa.Column("id", sa.Integer, primary_key=True),
+    sa.Column("job_id", sa.ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True),
+    sa.Column("previous_status", sa.Text, nullable=False),
+    sa.Column("status", sa.Text, nullable=False),
+    sa.Column("changed_at", sa.Text, nullable=False),
+)
+app_state = sa.Table(
+    "app_state", metadata,
+    sa.Column("key", sa.Text, primary_key=True),
+    sa.Column("value", sa.Text, nullable=False),
 )
 sources = sa.Table(
     "job_sources", metadata,
@@ -60,6 +83,7 @@ class Listing:
     requisition_id: str | None
     apply_url: str | None
     fields: dict
+    tracking: dict = field(default_factory=dict, compare=False)
 
 
 def normalize_url(value: str) -> str | None:
@@ -121,7 +145,11 @@ def prepare_listing(source: str, fields: dict) -> Listing:
     else:
         raise ValueError("A job_id, direct apply_url, or requisition_id is required")
     listing = {key: value for key, value in fields.items() if key not in LOCAL_FIELDS}
-    return Listing(source, row_key, company, requisition, url, listing)
+    tracking = (
+        {key: fields[key] for key in TRACKING_FIELDS if key in fields}
+        if source in TABS.values() else {}
+    )
+    return Listing(source, row_key, company, requisition, url, listing, tracking)
 
 
 def parse_tab(tab: str, values: list[list]) -> tuple[list[tuple[int, Listing]], list[dict]]:
@@ -260,7 +288,8 @@ def store_listings(connection: Connection, listings: list[tuple[int, Listing]], 
             errors.append({"row": number, "error": "Conflicting posting identifiers"})
             continue
         if ids:
-            save_listing(connection, listing, ids.pop())
+            job_id = save_listing(connection, listing, ids.pop())
+            apply_sheet_tracking(connection, job_id, listing.tracking)
             matched += 1
             continue
         candidates = possible_matches(connection, listing)
@@ -274,7 +303,8 @@ def store_listings(connection: Connection, listings: list[tuple[int, Listing]], 
             ))
             review += 1
         else:
-            save_listing(connection, listing)
+            job_id = save_listing(connection, listing)
+            apply_sheet_tracking(connection, job_id, listing.tracking)
             added += 1
     report = {"added": added, "matched": matched, "errors": sorted(errors, key=lambda e: e["row"])}
     if review:
@@ -341,3 +371,69 @@ def sheet_deadline(value: str) -> date | None:
     except ValueError:
         return None
     return parsed if parsed.isoformat() == value else None
+
+
+def now_stamp() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def parse_stamp(value: str | None) -> datetime | None:
+    """Read an ISO 8601 time, such as the sheet's last_updated stamp. Naive times are UTC."""
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def sheet_tracking_differs(job, tracking: dict) -> bool:
+    status = tracking.get("status", "")
+    applied = tracking.get("applied_date", "")
+    return (
+        (status in STATUSES and status != job.status)
+        or applied != (job.submitted_on.isoformat() if job.submitted_on else "")
+        or tracking.get("referral_name", "") != job.referral_name
+    )
+
+
+def apply_sheet_tracking(connection: Connection, job_id: int, tracking: dict) -> None:
+    """Merge a sheet row's tracking fields into the job. The most recent edit wins.
+
+    The sheet's last_updated column is stamped by an Apps Script when someone edits the
+    tracking columns by hand, and by CareerLift when it writes them. A job never edited in
+    CareerLift takes the sheet's values. When CareerLift has the newer edit and the sheet
+    disagrees, the job is queued so the next push corrects the sheet.
+    """
+    if not tracking:
+        return
+    job = connection.execute(
+        sa.select(
+            jobs.c.status, jobs.c.submitted_on, jobs.c.referral_name, jobs.c.tracking_updated_at,
+        ).where(jobs.c.id == job_id)
+    ).one()
+    sheet_time = parse_stamp(tracking.get("last_updated"))
+    app_time = parse_stamp(job.tracking_updated_at)
+    if app_time is not None and (sheet_time is None or sheet_time <= app_time):
+        if sheet_tracking_differs(job, tracking):
+            connection.execute(jobs.update().where(jobs.c.id == job_id).values(sheet_push_pending=True))
+        return
+
+    values = {}
+    status = tracking.get("status", "")
+    if status in STATUSES and status != job.status:
+        values["status"] = status
+        connection.execute(history.insert().values(
+            job_id=job_id, previous_status=job.status, status=status, changed_at=now_stamp(),
+        ))
+    applied = sheet_deadline(tracking.get("applied_date", ""))
+    if applied is not None:
+        values["submitted_on"] = applied
+    if "referral_name" in tracking or sheet_time is not None:
+        values["referral_name"] = tracking.get("referral_name", "")
+    if sheet_time is not None:
+        values["tracking_updated_at"] = sheet_time.isoformat(timespec="seconds")
+        values["sheet_push_pending"] = False
+    if values:
+        connection.execute(jobs.update().where(jobs.c.id == job_id).values(**values))

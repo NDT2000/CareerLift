@@ -74,7 +74,10 @@ def test_scan_links_exact_url_and_reviews_weak_matches(setup, monkeypatch):
         combined = next(job for job in board if job["title"] == "Platform Engineer")
         assert combined["sources"] == ["Career Ops", "Claude"]
         assert combined["status"] == "Applied"
-        assert client.get(application_url).json() == saved.json()
+        assert saved.json().pop("sheet_message") == "Saved in CareerLift. Google Sheets is not connected."
+        assert client.get(application_url).json() == {
+            key: value for key, value in saved.json().items() if key != "sheet_message"
+        }
 
         reviews = {review["title"]: review for review in client.get("/api/job-matches").json()}
         data = reviews["Data Engineer"]

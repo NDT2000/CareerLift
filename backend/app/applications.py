@@ -1,25 +1,17 @@
 """Update local application tracking without modifying discovery source data."""
 
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Literal
 
 import sqlalchemy as sa
 from pydantic import BaseModel, Field
 from sqlalchemy.engine import Connection, Engine
 
-from app.jobs import jobs, metadata
+from app.jobs import history, jobs, now_stamp
 
 Status = Literal[
     "New", "Shortlisted", "Resume Ready", "Applied", "Interviewing", "Rejected", "Offer", "Archived"
 ]
-history = sa.Table(
-    "application_history", metadata,
-    sa.Column("id", sa.Integer, primary_key=True),
-    sa.Column("job_id", sa.ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False, index=True),
-    sa.Column("previous_status", sa.Text, nullable=False),
-    sa.Column("status", sa.Text, nullable=False),
-    sa.Column("changed_at", sa.Text, nullable=False),
-)
 
 
 class ApplicationInput(BaseModel):
@@ -27,6 +19,7 @@ class ApplicationInput(BaseModel):
     notes: str = Field(max_length=10_000)
     application_deadline: date | None = None
     submitted_on: date | None = None
+    referral_name: str = Field(default="", max_length=200)
 
 
 def get_application(engine: Engine, job_id: int) -> dict | None:
@@ -40,25 +33,34 @@ def update_application(engine: Engine, job_id: int, application: ApplicationInpu
         # Use the last committed status and submission date even during concurrent updates.
         connection.exec_driver_sql("BEGIN IMMEDIATE")
         current = connection.execute(
-            sa.select(jobs.c.status, jobs.c.submitted_on).where(jobs.c.id == job_id)
+            sa.select(jobs.c.status, jobs.c.submitted_on, jobs.c.referral_name)
+            .where(jobs.c.id == job_id)
         ).one_or_none()
         if current is None:
             return None
         submitted_on = current.submitted_on
         if application.status == "Applied" and submitted_on is None:
             submitted_on = application.submitted_on or date.today()
-        connection.execute(jobs.update().where(jobs.c.id == job_id).values(
-            status=application.status,
-            notes=application.notes,
-            application_deadline=application.application_deadline,
-            submitted_on=submitted_on,
-        ))
+        referral = application.referral_name.strip()
+        values = {
+            "status": application.status,
+            "notes": application.notes,
+            "application_deadline": application.application_deadline,
+            "submitted_on": submitted_on,
+            "referral_name": referral,
+        }
+        if (current.status, current.submitted_on, current.referral_name) != (
+            application.status, submitted_on, referral,
+        ):
+            # Shared tracking fields changed: stamp the edit and queue it for the sheet.
+            values.update(tracking_updated_at=now_stamp(), sheet_push_pending=True)
+        connection.execute(jobs.update().where(jobs.c.id == job_id).values(**values))
         if current.status != application.status:
             connection.execute(history.insert().values(
                 job_id=job_id,
                 previous_status=current.status,
                 status=application.status,
-                changed_at=datetime.now(UTC).isoformat(),
+                changed_at=now_stamp(),
             ))
         return read_application(connection, job_id)
 

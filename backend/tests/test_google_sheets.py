@@ -65,9 +65,10 @@ def test_sync_reads_both_tabs_and_rejects_invalid_headers_before_import(tmp_path
             assert synced.json()[second]["matched"] == 1
             assert session.get.call_args.args[0].endswith("/synthetic_id/values:batchGet")
             assert session.get.call_args.kwargs["params"]["ranges"] == [
-                f"'{first}'!A:AK", f"'{second}'!A:AK"
+                f"'{first}'!A:AZ", f"'{second}'!A:AZ"
             ]
-            assert transport.call_args.args[0].scopes == [google_sheets.SCOPE]
+            # A connection saved before write access keeps pulling with its read-only scope.
+            assert transport.call_args.args[0].scopes == [google_sheets.READ_SCOPE]
             board = client.get("/api/jobs").json()
             assert len(board) == 1
             assert board[0]["title"] == "Engineer"
@@ -89,7 +90,10 @@ def test_sync_reads_both_tabs_and_rejects_invalid_headers_before_import(tmp_path
             repeater = client.post(path, headers={"Origin": ORIGIN})
             assert repeater.status_code == 200
             assert repeater.json()[first]["matched"] == repeater.json()[second]["matched"] == 1
-            assert client.get(application_url).json() == change.json()
+            assert "not update it" in change.json().pop("sheet_message")
+            assert client.get(application_url).json() == {
+                key: value for key, value in change.json().items() if key != "sheet_message"
+            }
             with engine.connect() as connection:
                 assert connection.scalar(sa.select(sa.func.count()).select_from(jobs)) == 1
                 assert set(connection.scalars(sa.select(sources.c.source))) == {"Claude", "ChatGPT"}
@@ -123,7 +127,7 @@ def test_sync_reads_both_tabs_and_rejects_invalid_headers_before_import(tmp_path
     [
         (403, {"details": [{"reason": "SERVICE_DISABLED"}]}, "Enable the Google Sheets API"),
         (403, {"errors": [{"reason": "accessNotConfigured"}]}, "Enable the Google Sheets API"),
-        (403, {"details": [{"reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}, "read-only access is missing"),
+        (403, {"details": [{"reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}, "Google Sheets access is missing"),
         (403, {}, "Google denied access to Job Search (403)"),
         (404, {}, "Check the spreadsheet ID"),
         (400, {}, "Check that Job Search is a Google Sheets file"),

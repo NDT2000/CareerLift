@@ -1,6 +1,6 @@
 # CareerLift
 
-CareerLift is a local-first application tracker. The main **Job Search** page combines application counts, a prioritized **Up next** queue, and a searchable job board. **Sync Sheets** reads the Claude and ChatGPT tabs of your Job Search spreadsheet. **Scan with Career Ops** is an optional source of public postings. The board shows how many openings both sources found.
+CareerLift is a local-first application tracker. The main **Job Search** page combines application counts, a prioritized **Up next** queue, and a searchable job board. CareerLift syncs both ways with the Claude and ChatGPT tabs of your Job Search spreadsheet: it pulls new jobs once a day and sends your status, submission date, and referral changes back to the sheet. **Scan with Career Ops** is an optional source of public postings. The board shows how many openings both sources found.
 
 React, TypeScript, and Material UI power the frontend, which builds with Vite. FastAPI serves the UI and API from one loopback address. SQLAlchemy connects to SQLite, and Alembic manages database migrations. SQLite lives outside the checkout. The app runs locally without sign-in, Docker, cloud credentials, or AI services.
 
@@ -32,7 +32,7 @@ Open `http://127.0.0.1:8000` on the same machine. Existing `/jobs` links also op
 2. Once you submit the application, open the job from **Up next** and set it to **Applied**. Confirm the submission date and save. The overview counts the application by its first submission date, even as its status changes later.
 3. Reopen the same job to see its status history or update your notes. This week's count starts on Monday in your browser's local time. **In progress** includes Applied, Interviewing, and Offer.
 
-A deadline entered in CareerLift takes precedence over spreadsheet dates. For automatic deadline reminders, format the sheet's `deadline` column as `YYYY-MM-DD`. CareerLift uses the earliest recognized date across the job's source rows. Your status, submission date, deadline override, and notes stay in SQLite during syncs.
+A deadline entered in CareerLift takes precedence over spreadsheet dates. For automatic deadline reminders, format the sheet's `deadline` column as `YYYY-MM-DD`. CareerLift uses the earliest recognized date across the job's source rows. Notes and the deadline override stay in CareerLift. Status, submission date, and referral name sync with the sheet; see [Connect Job Search](#connect-job-search).
 
 ## Filter and chart your search
 
@@ -41,6 +41,23 @@ The **Filters** panel narrows the charts and the job board together. Search by r
 Three charts follow the filters: applications submitted per week over the last eight weeks, jobs by status, and jobs by country (the six most common, with the rest grouped as **Other**). Hover a bar to see its exact count.
 
 ## Connect Job Search
+
+### Who owns what
+
+| Data | Owner | Direction |
+|---|---|---|
+| Listing details: title, company, URL, location, country, deadline | The sheet (its morning update adds new rows) | Sheet to CareerLift |
+| `status`, `applied_date`, `referral_name` | Shared | Both ways; the newer `last_updated` time wins |
+| Notes, status history, deadline override | CareerLift | Stay local |
+
+### 1. Prepare the sheet
+
+1. In **both** tabs (`Claude daily job search` and `ChatGPT daily job search`), make sure the header row has `status`, `applied_date`, `referral_name`, and `last_updated` columns. Add the last two if they are missing. Header names must match exactly.
+2. Format the `applied_date` and `last_updated` columns as **Format > Number > Plain text**. CareerLift writes dates as `YYYY-MM-DD` and times in ISO 8601 UTC.
+3. Use the CareerLift status words in the `status` column: New, Shortlisted, Resume Ready, Applied, Interviewing, Rejected, Offer, or Archived. Other values are ignored.
+4. Open **Extensions > Apps Script**, replace the editor contents with [docs/last-updated-stamp.gs](docs/last-updated-stamp.gs), and save. It stamps `last_updated` whenever you edit `status`, `applied_date`, or `referral_name` by hand, so CareerLift can tell which edit is newer.
+
+### 2. Connect Google
 
 1. In your Google Cloud project, enable the Google Sheets API, configure the OAuth consent screen for your account, and create a **Desktop app** OAuth client. Save the downloaded JSON somewhere outside this checkout.
 2. Take the spreadsheet ID from the Job Search URL. It is the segment between `/spreadsheets/d/` and `/edit`. From `backend`, with the virtual environment active, set the ID and run the connection command:
@@ -52,9 +69,17 @@ Three charts follow the filters: applications submitted per week over the last e
 
    In PowerShell, set the variable with `$env:CAREERLIFT_GOOGLE_SPREADSHEET_ID = "YOUR_SPREADSHEET_ID"` instead.
 
-3. Approve read-only access in the browser. CareerLift saves the authorization in the OS credential store and verifies that Google can read both tabs. Start or restart `python -m app` from the same shell, open **Job Search**, and click **Sync Sheets**.
+3. Approve access to read and update your spreadsheets in the browser. CareerLift saves the authorization in the OS credential store and verifies that Google can read both tabs. Start or restart `python -m app` from the same shell and open **Job Search**.
 
-The app requests the read-only Google Sheets scope and reads only the configured spreadsheet's `Claude daily job search` and `ChatGPT daily job search` tabs. Each click fetches current rows and displays a summary for both tabs. Application status and notes stay local. A Google OAuth app in Testing mode can issue refresh tokens that expire after seven days. If consent expires or is revoked, rerun the connection command.
+Connections made before two-way sync only allow reading. They keep pulling jobs, but your edits stay queued until you rerun the connection command. A Google OAuth app in Testing mode can issue refresh tokens that expire after seven days. If consent expires or is revoked, rerun the connection command.
+
+### 3. Daily use
+
+- **Pull:** the first time you open Job Search each day after 9:00 local time, CareerLift pulls both tabs. Change the time with `CAREERLIFT_DAILY_SYNC_TIME`, for example `08:30`. Select **Sync Sheets** to pull at any time. The sync card shows when the last sync ran.
+- **Push:** when you save a job, CareerLift writes its status, applied date, referral name, and `last_updated` to every sheet row linked to that job. If Google can't be reached, the change stays queued and is sent with the next sync.
+- **Most recent wins:** during a pull, a sheet row whose `last_updated` is newer than your last CareerLift edit replaces CareerLift's values. Otherwise CareerLift keeps its values and corrects the sheet. Jobs you have never edited in CareerLift take the sheet's values.
+
+CareerLift reads and writes only the configured spreadsheet's two tabs.
 
 ### When Google consent succeeds but sync fails
 
