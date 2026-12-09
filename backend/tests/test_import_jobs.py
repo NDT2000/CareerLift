@@ -18,7 +18,7 @@ def setup_engine(tmp_path, monkeypatch):
     return database_engine(path)
 
 
-def test_overlap_and_repeat_preserve_local_edits(tmp_path, monkeypatch):
+def test_overlap_and_repeat_merge_tracking_by_most_recent_edit(tmp_path, monkeypatch):
     engine = setup_engine(tmp_path, monkeypatch)
     url = "https://jobs.example/posting?job=42"
     claude = [HEADERS, ["1", "Engineer", "Example", url + "&utm_source=claude", "Applied"]]
@@ -26,14 +26,18 @@ def test_overlap_and_repeat_preserve_local_edits(tmp_path, monkeypatch):
     assert import_tab(engine, CLAUDE, claude) == {"added": 1, "matched": 0, "errors": []}
     assert import_tab(engine, CHATGPT, chatgpt) == {"added": 0, "matched": 1, "errors": []}
     with engine.begin() as connection:
-        assert connection.execute(sa.select(jobs.c.status)).scalar_one() == "New"
-        connection.execute(jobs.update().values(status="Shortlisted", notes="Local note"))
+        # Never edited in CareerLift, so the sheet's status is adopted; the later tab wins.
+        assert connection.execute(sa.select(jobs.c.status)).scalar_one() == "Offer"
+        connection.execute(jobs.update().values(
+            status="Shortlisted", notes="Local note", tracking_updated_at="2026-12-01T10:00:00+00:00",
+        ))
     assert import_tab(engine, CLAUDE, claude)["matched"] == 1
     assert import_tab(engine, CHATGPT, chatgpt)["matched"] == 1
     with engine.connect() as connection:
-        assert connection.execute(sa.select(jobs.c.status, jobs.c.notes)).one() == (
-            "Shortlisted", "Local note"
-        )
+        # The local edit is newer than the unstamped sheet rows, so it stays and is queued for the sheet.
+        assert connection.execute(
+            sa.select(jobs.c.status, jobs.c.notes, jobs.c.sheet_push_pending)
+        ).one() == ("Shortlisted", "Local note", True)
         records = connection.execute(sa.select(sources)).mappings().all()
         assert {row["source"] for row in records} == {"Claude", "ChatGPT"}
         assert len(records) == 2

@@ -11,7 +11,7 @@ from oauthlib.oauth2 import OAuth2Error
 from requests.exceptions import RequestException
 
 from app.config import CHECKOUT, Settings
-from app.google_sheets import KEYRING_SERVICE, SCOPE
+from app.google_sheets import KEYRING_SERVICE, SCOPE, SheetsError, fetch_tabs
 
 
 def main() -> None:
@@ -50,11 +50,15 @@ def main() -> None:
             prompt="consent",
         )
         if not credentials.refresh_token or not credentials.has_scopes([SCOPE]):
-            parser.error("Google did not grant renewable read-only access.")
+            parser.error("Google did not grant renewable access to read and update Job Search.")
         keyring.set_password(KEYRING_SERVICE, spreadsheet_id, credentials.to_json())
     except (KeyringError, OAuth2Error, OSError, AttributeError, RequestException, ValueError):
         parser.error("Google authorization could not be saved. Check browser consent and the OS credential store.")
-    print("Google Sheets connected. Start CareerLift and select Sync now.")
+    try:
+        fetch_tabs(spreadsheet_id, credentials)
+    except SheetsError as error:
+        parser.error(f"Authorization saved. {error}")
+    print("Google Sheets connected. Start CareerLift and select Sync Sheets.")
 
 
 if __name__ == "__main__":

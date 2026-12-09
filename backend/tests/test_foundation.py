@@ -32,7 +32,7 @@ def test_startup_after_repeatable_migration(settings):
         assert client.get("/api/health").json() == {"status": "ok"}
         with sqlite3.connect(settings.database_path) as connection:
             assert connection.execute("SELECT version_num FROM alembic_version").fetchall() == [
-                ("0003",)
+                ("0006",)
             ]
 
 
@@ -79,3 +79,26 @@ def test_workspace_home_persists_records_locally(settings):
 
     with TestClient(create_app(settings), base_url=origin) as client:
         assert client.get("/api/workspaces").json() == [created.json()]
+
+
+def test_application_migration_preserves_a_legacy_job(settings):
+    config = Config(str(CHECKOUT / "backend" / "alembic.ini"))
+    command.upgrade(config, "0003")
+    with sqlite3.connect(settings.database_path) as connection:
+        connection.execute(
+            "INSERT INTO jobs (id, status, notes) VALUES (1, 'Shortlisted', 'Existing note')"
+        )
+    command.upgrade(config, "head")
+
+    origin = "http://127.0.0.1:8000"
+    with TestClient(create_app(settings), base_url=origin) as client:
+        assert client.get("/api/jobs/1/application").json() == {
+            "id": 1, "status": "Shortlisted", "notes": "Existing note",
+            "submitted_on": None, "application_deadline": None, "history": [],
+            "referral_name": "", "tracking_updated_at": None, "sheet_push_pending": False,
+        }
+        assert client.get("/api/jobs/2/application").status_code == 404
+        assert client.put(
+            "/api/jobs/1/application", headers={"Origin": origin},
+            json={"status": "Unknown", "notes": ""},
+        ).status_code == 422

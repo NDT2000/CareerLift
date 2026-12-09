@@ -25,6 +25,12 @@ class Settings(BaseSettings):
 
     google_spreadsheet_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]+$")
 
+    # Local time of day after which the first visit pulls the sheet, once per day.
+    daily_sync_time: str = Field(default="09:00", pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
+
+    career_ops_checkout: Path | None = None
+    career_ops_portals: Path | None = None
+
     @field_validator("database_path")
     @classmethod
     def outside_checkout(cls, path: Path) -> Path:
