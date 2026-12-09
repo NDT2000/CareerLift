@@ -34,6 +34,12 @@ Open `http://127.0.0.1:8000` on the same machine. Existing `/jobs` links also op
 
 A deadline entered in CareerLift takes precedence over spreadsheet dates. For automatic deadline reminders, format the sheet's `deadline` column as `YYYY-MM-DD`. CareerLift uses the earliest recognized date across the job's source rows. Your status, submission date, deadline override, and notes stay in SQLite during syncs.
 
+## Filter and chart your search
+
+The **Filters** panel narrows the charts and the job board together. Search by role, company, or location, or filter by source, status, and country. The country comes from the sheet's `country` column; jobs without one appear as **Not specified**. Select **Reset filters** to show every job again.
+
+Three charts follow the filters: applications submitted per week over the last eight weeks, jobs by status, and jobs by country (the six most common, with the rest grouped as **Other**). Hover a bar to see its exact count.
+
 ## Connect Job Search
 
 1. In your Google Cloud project, enable the Google Sheets API, configure the OAuth consent screen for your account, and create a **Desktop app** OAuth client. Save the downloaded JSON somewhere outside this checkout.

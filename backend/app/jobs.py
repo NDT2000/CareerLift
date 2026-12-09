@@ -307,6 +307,7 @@ def list_jobs(engine: Engine, ids: set[int] | None = None) -> list[dict]:
                     "location": ", ".join(
                         row.listing[key] for key in ("city", "country") if row.listing.get(key)
                     ) or row.listing.get("location_details", ""),
+                    "country": row.listing.get("country", ""),
                     "status": row.status,
                     "submitted_on": row.submitted_on,
                     "sheet_deadline": None,
@@ -317,6 +318,8 @@ def list_jobs(engine: Engine, ids: set[int] | None = None) -> list[dict]:
                 }
             job = records[row.id]
             job["sources"].add(row.source)
+            if not job["country"]:
+                job["country"] = row.listing.get("country", "")
             deadline = sheet_deadline(row.listing.get("deadline", ""))
             if deadline is not None:
                 deadline_keys = ("source_deadline",)

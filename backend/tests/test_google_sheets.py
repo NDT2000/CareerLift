@@ -74,6 +74,7 @@ def test_sync_reads_both_tabs_and_rejects_invalid_headers_before_import(tmp_path
             assert board[0]["apply_url"] == url
             assert board[0]["sources"] == ["ChatGPT", "Claude"]
             assert board[0]["sheet_deadline"] == "2026-12-07"
+            assert board[0]["country"] == ""
             application_url = f"/api/jobs/{board[0]['id']}/application"
             assert client.put(application_url, json={"status": "Applied", "notes": "Sent"}).status_code == 403
             change = client.put(

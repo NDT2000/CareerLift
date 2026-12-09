@@ -97,11 +97,15 @@ test("finds jobs by location and filters by source", async () => {
     json: async () => [
       {
         id: 2, title: "Software Engineer", company: "Example", location: "Toronto",
-        status: "New", apply_url: "https://jobs.example/2", sources: ["Claude"],
+        status: "New", apply_url: "https://jobs.example/2", sources: ["Claude"], country: "Canada",
       },
       {
         id: 1, title: "Data Engineer", company: "Example Labs", location: "Toronto",
-        status: "Applied", apply_url: null, sources: ["ChatGPT"],
+        status: "Applied", apply_url: null, sources: ["ChatGPT"], country: "Canada",
+      },
+      {
+        id: 3, title: "Cloud Engineer", company: "Example GmbH", location: "Berlin, Germany",
+        status: "New", apply_url: null, sources: ["Claude"], country: "Germany",
       },
     ],
   });
@@ -123,6 +127,14 @@ test("finds jobs by location and filters by source", async () => {
   });
   expect(screen.getByRole("heading", { name: "No matching jobs" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByRole("heading", { name: "Data Engineer" })).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("combobox", { name: "Country" }), {
+    target: { value: "Germany" },
+  });
+  expect(screen.getByRole("heading", { name: "Cloud Engineer" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Data Engineer" })).not.toBeInTheDocument();
+  expect(screen.getByRole("figure", { name: "Jobs by country" })).toHaveTextContent("Germany1");
+  fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
   expect(screen.getByRole("heading", { name: "Data Engineer" })).toBeInTheDocument();
 });
 

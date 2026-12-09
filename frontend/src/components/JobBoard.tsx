@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Alert, CircularProgress } from "@mui/material";
+import DashboardCharts from "./DashboardCharts";
 import JobDetails from "./JobDetails";
 import MatchReviews, { type MatchReview } from "./MatchReviews";
 import {
-  applicationStatuses, deadlineFor, shortDate, statusLabel, summarizeJobs,
+  applicationStatuses, countryOf, deadlineFor, shortDate, statusLabel, summarizeJobs,
   type Application, type Job,
 } from "./application";
 import "./job-board.css";
@@ -61,6 +62,7 @@ export default function JobBoard() {
   const [search, setSearch] = useState("");
   const [source, setSource] = useState("");
   const [status, setStatus] = useState("");
+  const [country, setCountry] = useState("");
   const [sort, setSort] = useState("newest");
   const [selected, setSelected] = useState<Job | null>(null);
   const [saved, setSaved] = useState("");
@@ -82,10 +84,16 @@ export default function JobBoard() {
   const visibleJobs = (jobs ?? []).filter((job) =>
     [job.title, job.company, job.location].some((field) => field.toLowerCase().includes(query))
     && (!source || job.sources.includes(source))
-    && (!status || job.status === status),
+    && (!status || job.status === status)
+    && (!country || countryOf(job) === country),
   );
+  const filtered = Boolean(query || source || status || country);
+  function clearFilters() {
+    setSearch(""); setSource(""); setStatus(""); setCountry("");
+  }
   if (sort === "title") visibleJobs.sort((a, b) => a.title.localeCompare(b.title));
   const sourceOptions = [...new Set(jobs?.flatMap((job) => job.sources) ?? [])].sort();
+  const countryOptions = [...new Set(jobs?.map(countryOf) ?? [])].sort();
   const statusOptions = [...new Set([...applicationStatuses, ...(jobs?.map((job) => job.status) ?? [])])];
 
   const overlaps = jobs?.filter((job) =>
@@ -234,6 +242,53 @@ export default function JobBoard() {
             </dl>
           </section>
 
+          <section className="board-filters" aria-labelledby="filters-title">
+            <div className="board-section-title">
+              <h2 id="filters-title">Filters</h2>
+              {filtered && (
+                <button type="button" className="board-job-title" onClick={clearFilters}>Reset filters</button>
+              )}
+            </div>
+            <div className="board-controls">
+              <label className="board-search">
+                <span>Search</span>
+                <input type="search" placeholder="Role, company, or location" value={search}
+                  onChange={(event) => setSearch(event.target.value)} />
+              </label>
+              <label>
+                <span>Source</span>
+                <select value={source} onChange={(event) => setSource(event.target.value)}>
+                  <option value="">All sources</option>
+                  {sourceOptions.map((option) => <option key={option}>{option}</option>)}
+                </select>
+              </label>
+              <label>
+                <span>Status</span>
+                <select value={status} onChange={(event) => setStatus(event.target.value)}>
+                  <option value="">All statuses</option>
+                  {statusOptions.map((option) => <option value={option} key={option}>{statusLabel(option)}</option>)}
+                </select>
+              </label>
+              <label>
+                <span>Country</span>
+                <select value={country} onChange={(event) => setCountry(event.target.value)}>
+                  <option value="">All countries</option>
+                  {countryOptions.map((option) => <option key={option}>{option}</option>)}
+                </select>
+              </label>
+              <label>
+                <span>Sort by</span>
+                <select value={sort} onChange={(event) => setSort(event.target.value)}>
+                  <option value="newest">Recently added</option>
+                  <option value="title">Role A–Z</option>
+                </select>
+              </label>
+            </div>
+            <p className="board-filter-note">Charts and the job board show the jobs that match these filters.</p>
+          </section>
+
+          <DashboardCharts jobs={visibleJobs} />
+
           <section className="board-results board-queue" aria-labelledby="up-next">
             <div className="board-section-title">
               <h2 id="up-next">Up next</h2>
@@ -274,34 +329,6 @@ export default function JobBoard() {
               <span aria-live="polite">
                 {visibleJobs.length} of {jobs.length} jobs · {overlaps} found by Sheets and Career Ops
               </span>
-            </div>
-            <div className="board-controls">
-              <label className="board-search">
-                <span>Search</span>
-                <input type="search" placeholder="Role, company, or location" value={search}
-                  onChange={(event) => setSearch(event.target.value)} />
-              </label>
-              <label>
-                <span>Source</span>
-                <select value={source} onChange={(event) => setSource(event.target.value)}>
-                  <option value="">All sources</option>
-                  {sourceOptions.map((option) => <option key={option}>{option}</option>)}
-                </select>
-              </label>
-              <label>
-                <span>Status</span>
-                <select value={status} onChange={(event) => setStatus(event.target.value)}>
-                  <option value="">All statuses</option>
-                  {statusOptions.map((option) => <option value={option} key={option}>{statusLabel(option)}</option>)}
-                </select>
-              </label>
-              <label>
-                <span>Sort by</span>
-                <select value={sort} onChange={(event) => setSort(event.target.value)}>
-                  <option value="newest">Recently added</option>
-                  <option value="title">Role A–Z</option>
-                </select>
-              </label>
             </div>
 
             {visibleJobs.length > 0 ? (
@@ -356,7 +383,7 @@ export default function JobBoard() {
                   ? "Try a different search or clear your filters."
                   : "Sync your Google Sheet or scan with Career Ops to import your first listings."}</p>
                 {jobs.length > 0 && (
-                  <button type="button" onClick={() => { setSearch(""); setSource(""); setStatus(""); }}>
+                  <button type="button" onClick={clearFilters}>
                     Clear filters
                   </button>
                 )}
